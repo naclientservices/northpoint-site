@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>North American Client Services · Sign in</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/landing.css">
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+</head>
+<body>
+<header class="lp-top">
+  <a class="lp-brand" href="/"><img src="/assets/nacs-mark-white.png" alt=""><span>North American Client Services</span></a>
+</header>
+
+<main class="lp-main">
+  <section class="lp-hero">
+    <div class="lp-eyebrow"><i></i><span id="today"></span></div>
+    <h1 id="greet">Welcome.</h1>
+    <p>Your apps, policies and IT help, in one place. Sign in with your North American Google account to get started.</p>
+  </section>
+
+  <section class="lp-card" aria-labelledby="signin-h">
+    <h2 id="signin-h">Sign in</h2>
+    <p class="sub" id="signin-sub">Use your North American Google Workspace account.</p>
+    <button type="button" class="lp-google" id="signin">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.6 12.2c0-.8-.1-1.5-.2-2.2H12v4.2h6c-.3 1.4-1 2.5-2.2 3.3v2.7h3.5c2.1-1.9 3.3-4.7 3.3-8z"/><path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.5-2.7c-1 .7-2.3 1.1-3.8 1.1-2.9 0-5.4-2-6.3-4.6H2.1v2.8C3.9 20.5 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.7 14.1c-.2-.7-.4-1.4-.4-2.1s.1-1.4.4-2.1V7.1H2.1C1.4 8.6 1 10.3 1 12s.4 3.4 1.1 4.9l3.6-2.8z"/><path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2C17.5 2.1 15 1 12 1 7.7 1 3.9 3.5 2.1 7.1l3.6 2.8c.9-2.6 3.4-4.5 6.3-4.5z"/></svg>
+      <span id="signin-label">Continue with Google</span>
+    </button>
+    <p class="lp-msg" id="msg" role="status"></p>
+    <p class="lp-fine">Only <b>@naclientservices.com</b> accounts can sign in. Trouble signing in? Call IT.</p>
+    <p class="lp-sample" id="sample" hidden>Preview mode: Google sign-in connects on the company side. This button signs you in to sample data.</p>
+  </section>
+</main>
+
+<footer class="lp-foot">
+  <span>© <span id="yr"></span> North American Client Services</span>
+  <span>Powered by Northpoint</span>
+</footer>
+
+<script>
+(function () {
+  const h = new Date().getHours();
+  document.getElementById('greet').textContent = h < 12 ? 'Good morning.' : h < 17 ? 'Good afternoon.' : 'Good evening.';
+  document.getElementById('today').textContent = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  document.getElementById('yr').textContent = new Date().getFullYear();
+  const btn = document.getElementById('signin'), msg = document.getElementById('msg');
+  if (!NP_HOSTED) npSource().then(src => { document.getElementById('sample').hidden = src !== 'sample'; });
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { await npSignIn(); }
+    catch (e) { msg.textContent = e.message; btn.disabled = false; }
+  };
+  // Hosted: finish any Google redirect, then make sure this account is on Northpoint's list
+  if (NP_HOSTED && /[?&]code=/.test(location.search)) { btn.disabled = true; document.getElementById('signin-label').textContent = 'Signing you in…'; }
+  npAuthReady().then(async session => {
+    btn.disabled = false; document.getElementById('signin-label').textContent = 'Continue with Google';
+    if (!session) return;
+    if (!(await npCheckMember())) {
+      msg.textContent = "You're signed in, but this account isn't on Northpoint's list yet. Ask Anthony to add you.";
+      return npSb().then(sb => sb.auth.signOut());
+    }
+    if (NP_HOSTED) return location.replace(npSafeNext());
+    signedIn();
+  }).catch(e => { msg.textContent = e.message; btn.disabled = false; });
+
+  function signedIn() {
+    document.getElementById('signin-h').textContent = "You're signed in";
+    document.getElementById('signin-sub').textContent = 'Pick up where you left off.';
+    document.getElementById('signin-label').textContent = 'Go to your dashboard';
+    btn.querySelector('svg').style.display = 'none';
+    btn.onclick = () => { location.href = '/dashboard/'; };
+  }
+})();
+</script>
+</body>
+</html>

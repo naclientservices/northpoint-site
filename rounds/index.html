@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rounds · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="rd-test animate-1" id="testas"></div>
+      <div id="s-today"></div>
+      <div class="rd-today animate-2" id="today"></div>
+      <div id="s-also"></div><div class="rd-list animate-3" id="also"></div>
+      <div id="s-soon"></div><div class="rd-list animate-3" id="soon"></div>
+      <div id="s-sched"></div><div id="sched" class="animate-4"></div>
+      <div id="s-log"></div><div id="log" class="animate-4"></div>
+      <p class="note" id="saved" role="status" style="margin-top:10px"></p>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('rounds');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Rounds', desc: 'Who to call, what to cover.' });
+const CHECKS = [['admin', 'Talked with the administrator'], ['tickets', 'Went over open tickets'], ['orders', 'Checked on orders'], ['followup', 'Follow-up needed']];
+let data = { schedule: {}, log: [], reschedules: [] }, facs = [], tix = [], staff = [], openForm = null, openRes = null, saveTimer;
+let me = NP_CONFIG.user.fullName;
+// Test as another tech: their facilities only, and nothing saves
+let actAs = sessionStorage.getItem('np-actas') || '';
+const testing = () => !!actAs;
+
+async function save() {
+  if (testing()) { document.getElementById('saved').textContent = 'Test mode: not saved'; return; }
+  clearTimeout(saveTimer);
+  document.getElementById('saved').textContent = 'Saving…';
+  saveTimer = setTimeout(async () => {
+    try { const r = await fetch('/api/rounds', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+      document.getElementById('saved').textContent = r.ok ? 'Saved' : "Couldn't save"; }
+    catch { document.getElementById('saved').textContent = "Couldn't save (is the server running?)"; }
+  }, 300);
+}
+const openCount = id => tix.filter(t => t.facility_id === id && t.status !== 'closed').length;
+const who = f => { const s = staff.find(x => x.id === f.assigned_it); return s ? s.name.split(' ')[0] : '—'; };
+const logo = f => f.logo ? `<img class="rd-logo" src="${f.logo}" alt="">` : '<span class="rd-logo"></span>';
+const sinceTxt = r => r.since == null ? 'Never checked in' : r.since === 0 ? 'Checked in today' : `Last check-in ${r.since}d ago`;
+
+function form(r) {
+  const today = npISO(new Date()), min = npISO(new Date(Date.now() - 7 * NP_DAY));
+  return `<form class="rd-form" data-f="${r.f.id}">
+    <div class="rd-kinds">${['call', 'visit', 'email'].map((k, i) => `<label><input type="radio" name="kind" value="${k}" ${i === 0 ? 'checked' : ''}><span>${k[0].toUpperCase() + k.slice(1)}</span></label>`).join('')}</div>
+    <label class="rd-date">When <input type="date" name="date" value="${today}" min="${min}" max="${today}" required>${npInfo('Today by default. You can log up to 7 days back; anything earlier than today needs a reason and is marked backfilled, with the time you entered it.')}</label>
+    <textarea name="reason" class="rd-reason-in" placeholder="Why is this being logged late?" aria-label="Reason for logging late" hidden></textarea>
+    ${CHECKS.map(([k, l]) => `<label class="rd-check"><input type="checkbox" name="${k}"><span>${l}${k === 'tickets' ? ` (${openCount(r.f.id)} open)` : ''}</span></label>`).join('')}
+    <textarea name="notes" placeholder="Notes: what came up, what's next…" aria-label="Notes"></textarea>
+    <div class="rd-form-actions"><button type="submit" class="pol-btn primary">Save check-in</button><button type="button" class="pol-btn" data-cancel>Cancel</button></div>
+  </form>`;
+}
+function resForm(r) {
+  const left = NP_RESCHED_LIMIT - npReschedThisMonth(data, me), today = npISO(new Date()), max = npISO(new Date(Date.now() + 14 * NP_DAY));
+  return `<form class="rd-form rd-res" data-r="${r.f.id}">
+    <label class="rd-date">Move to <input type="date" name="to" min="${npISO(new Date(Date.now() + NP_DAY))}" max="${max}" required></label>
+    <textarea name="reason" placeholder="Why? (required)" required aria-label="Reason for rescheduling"></textarea>
+    <p class="note">${left} of ${NP_RESCHED_LIMIT} reschedules left this month.</p>
+    <div class="rd-form-actions"><button type="submit" class="pol-btn primary">Reschedule</button><button type="button" class="pol-btn" data-cancel>Cancel</button></div>
+  </form>`;
+}
+function card(r) {
+  const f = r.f;
+  return `<div class="rd-card ${openForm === f.id ? 'open' : ''}">
+    <div class="rd-top">${logo(f)}<div class="rd-id"><a href="/facilities/facility.html?id=${f.id}">${npEsc(f.name)}</a><small>${npEsc(f.city || '')} · ${npEsc(who(f))}</small></div>
+      <span class="rd-reason ${r.overdue > 0 || !r.last ? 'late' : ''}">${npEsc(r.reason)}</span></div>
+    <div class="rd-facts"><span>${sinceTxt(r)}</span><span>${openCount(f.id)} open ticket${openCount(f.id) === 1 ? '' : 's'}</span>${f.phone ? `<a href="tel:${npEsc(f.phone)}">${npEsc(f.phone)}</a>` : ''}</div>
+    ${openForm === f.id ? form(r) : openRes === f.id ? resForm(r) : `<div class="rd-btns"><button type="button" class="pol-btn primary rd-go" data-log="${f.id}">Log check-in</button>${r.due ? `<button type="button" class="pol-btn" data-res="${f.id}" ${npReschedThisMonth(data, me) >= NP_RESCHED_LIMIT ? 'disabled' : ''}>Reschedule</button>` : ''}</div>`}
+  </div>`;
+}
+function row(r, showNext) {
+  const f = r.f;
+  return `<div class="rd-row">${logo(f)}<a href="/facilities/facility.html?id=${f.id}">${npEsc(f.name)}</a>
+    <span class="note">${showNext ? npWhen(r.next) : npEsc(r.reason)}</span>
+    <span class="note">${sinceTxt(r)}</span>
+    ${showNext ? '' : `<button type="button" class="pol-btn" data-log="${f.id}">Log</button>`}</div>`;
+}
+
+function drawTest() {
+  const el = document.getElementById('testas');
+  el.innerHTML = `<label class="rd-date">Test as <select class="pol-in" id="actas" aria-label="Test as another tech"><option value="">Me</option>${staff.filter(p => p.name !== NP_CONFIG.user.fullName).map(p => `<option value="${p.id}" ${p.id === actAs ? 'selected' : ''}>${npEsc(p.name)}</option>`).join('')}</select>${npInfo('See Rounds the way a tech sees it: only their facilities, their reschedule count. Try anything; nothing saves while testing.')}</label>`
+    + (testing() ? `<span class="rd-test-on">Testing as ${npEsc(me)}. Nothing saves.</span>` : '');
+  el.querySelector('#actas').onchange = e => { actAs = e.target.value; actAs ? sessionStorage.setItem('np-actas', actAs) : sessionStorage.removeItem('np-actas'); location.reload(); };
+}
+function draw() {
+  drawTest();
+  const plan = npRoundsPlan(facs, data).filter(r => !testing() || r.f.assigned_it === actAs);
+  const due = plan.filter(r => r.due), top = due.slice(0, 3), rest = due.slice(3);
+  const t0 = npParse(npISO(new Date()));
+  const soon = plan.filter(r => !r.due && (npParse(r.next) - t0) / NP_DAY <= 7);
+  const todayISO = npISO(new Date()), inPlan = new Set(plan.map(r => r.f.id));
+  const doneIds = [...new Set(data.log.filter(e => e.date === todayISO && e.kind !== 'baseline' && inPlan.has(e.facility) && !e.backfilled).map(e => e.facility))];
+  const total = doneIds.length + due.length;
+  const pips = total ? `<span class="rd-prog" aria-label="${doneIds.length} of ${total} done">${Array.from({ length: total }, (_, i) => `<i class="${i < doneIds.length ? 'on' : ''}"></i>`).join('')}<small>${doneIds.length} of ${total}</small></span>` : '';
+  document.getElementById('s-today').innerHTML = npSection(`Today · ${top.length}`).replace('</div>', pips + '</div>');
+  document.getElementById('today').innerHTML = top.length ? top.map(card).join('')
+    : doneIds.length ? `<div class="rd-clear"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg><div><b>Day's clear.</b><span>${doneIds.length} check-in${doneIds.length > 1 ? 's' : ''} done. Nothing left on today's list.</span></div></div>`
+    : '<p class="fh-empty">Nothing due today.</p>';
+  document.getElementById('s-also').innerHTML = rest.length ? npSection(`Also due · ${rest.length}`) : '';
+  document.getElementById('also').innerHTML = rest.map(r => openForm === r.f.id ? card(r) : row(r, false)).join('');
+  document.getElementById('s-soon').innerHTML = soon.length ? npSection('Coming up this week') : '';
+  document.getElementById('soon').innerHTML = soon.map(r => row(r, true)).join('');
+
+  document.getElementById('s-sched').innerHTML = npSection('Schedule');
+  const every = [7, 14, 21, 30];
+  document.getElementById('sched').innerHTML = `<div class="table-wrap"><table><thead><tr><th>Facility</th><th>Covered by</th><th>Every</th><th>On</th><th>Last check-in</th><th>Next</th></tr></thead><tbody>` +
+    plan.slice().sort((a, b) => a.f.name.localeCompare(b.f.name)).map(r => `<tr>
+      <td class="first"><span class="fl-name">${r.f.logo ? `<img class="fl-logo" src="${r.f.logo}" alt="">` : '<span class="fl-logo"></span>'}${npEsc(r.f.name)}</span></td>
+      <td>${npEsc(who(r.f))}</td>
+      <td><select class="pol-in" data-every="${r.f.id}" aria-label="How often">${every.map(n => `<option value="${n}" ${n === r.sched.every ? 'selected' : ''}>${n === 7 ? 'Week' : n === 30 ? 'Month' : n / 7 + ' weeks'}</option>`).join('')}</select></td>
+      <td><select class="pol-in" data-day="${r.f.id}" aria-label="Weekday">${[1, 2, 3, 4, 5].map(d => `<option value="${d}" ${d === r.sched.weekday ? 'selected' : ''}>${NP_WEEKDAYS[d]}</option>`).join('')}</select></td>
+      <td>${r.last ? npAgo(r.last.date) + (r.last.kind === 'baseline' ? ' <span class="note">start</span>' : '') : `<input type="date" class="pol-in rd-base" data-base="${r.f.id}" max="${npISO(new Date())}" aria-label="Last time you spoke with this administrator"${npTipAttr('Starting point: the last time you spoke with this administrator, before Northpoint. Sets the rhythm; not counted as a check-in.')}>`}</td>
+      <td>${r.due ? `<span class="pill ${r.overdue > 0 ? 'open' : 'pending'}">${r.overdue > 0 ? 'Overdue' : 'Today'}</span>` : `<span${npWhenTip(r.next)}>${npWhen(r.next)}</span>`}</td></tr>`).join('') + '</tbody></table></div>';
+
+  const recent = (data.log || []).slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12);
+  document.getElementById('s-log').innerHTML = npSection('Recent check-ins');
+  const fname = id => (facs.find(f => f.id === id) || {}).name || id;
+  document.getElementById('log').innerHTML = recent.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Facility</th><th>How</th><th>Covered</th><th>Notes</th></tr></thead><tbody>` +
+    recent.map(e => `<tr><td class="first">${npEsc(npParse(e.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}${e.kind === 'baseline' ? ' <span class="pill pending">Starting point</span>' : e.backfilled ? ` <span class="pill open"${npTipAttr('Logged on ' + new Date(e.entered).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (e.reason ? '. Reason: ' + e.reason : ''))}>Backfilled</span>` : ''}</td><td>${npEsc(fname(e.facility))}</td><td>${npEsc(e.kind)}</td>
+      <td>${CHECKS.filter(([k]) => e.checks && e.checks[k]).map(([, l]) => npEsc(l.split(' ').slice(-2).join(' '))).join(', ') || '—'}</td><td>${npEsc(e.notes || '')}</td></tr>`).join('') + '</tbody></table></div>'
+    : '<p class="fh-empty">No check-ins yet. Your first one starts the rhythm.</p>';
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-log]');
+  if (b) { openForm = b.dataset.log; openRes = null; draw(); return; }
+  const rb = e.target.closest('[data-res]');
+  if (rb && !rb.disabled) { openRes = rb.dataset.res; openForm = null; draw(); return; }
+  if (e.target.closest('[data-cancel]')) { openForm = null; openRes = null; draw(); }
+});
+document.addEventListener('change', e => {
+  if (e.target.dataset.base) {
+    if (!e.target.value) return;
+    npRoundsPlan(facs, data).forEach(r => { if (!data.schedule[r.f.id]) data.schedule[r.f.id] = r.sched; });
+    data.log.push({ id: Date.now().toString(36), facility: e.target.dataset.base, date: e.target.value, by: me, kind: 'baseline', checks: {}, notes: 'Starting point', entered: new Date().toISOString() });
+    save(); draw(); return;
+  }
+  if (e.target.name === 'date' && e.target.closest('.rd-form')) {
+    const late = e.target.value && e.target.value < npISO(new Date()), ta = e.target.closest('.rd-form').querySelector('.rd-reason-in');
+    ta.hidden = !late; ta.required = late; return;
+  }
+  const ev = e.target.dataset.every, dy = e.target.dataset.day;
+  if (!ev && !dy) return;
+  const plan = npRoundsPlan(facs, data), id = ev || dy, cur = plan.find(r => r.f.id === id).sched;
+  data.schedule[id] = { every: ev ? +e.target.value : cur.every, weekday: dy ? +e.target.value : cur.weekday };
+  save(); draw();
+});
+document.addEventListener('submit', e => {
+  const f = e.target.closest('.rd-form'); if (!f) return;
+  e.preventDefault();
+  const fd = new FormData(f), now = new Date().toISOString();
+  npRoundsPlan(facs, data).forEach(r => { if (!data.schedule[r.f.id]) data.schedule[r.f.id] = r.sched; });
+  if (f.dataset.r) {   // reschedule
+    if (npReschedThisMonth(data, me) >= NP_RESCHED_LIMIT) return;
+    const r = npRoundsPlan(facs, data).find(x => x.f.id === f.dataset.r);
+    data.reschedules.push({ facility: f.dataset.r, from: r.next, to: fd.get('to'), reason: (fd.get('reason') || '').trim(), by: me, at: now });
+    openRes = null; save(); draw(); return;
+  }
+  const date = fd.get('date') || npISO(new Date()), late = date < npISO(new Date());
+  data.log.push({ id: Date.now().toString(36), facility: f.dataset.f, date, by: me, kind: fd.get('kind'),
+    checks: Object.fromEntries(CHECKS.map(([k]) => [k, fd.get(k) === 'on'])), notes: (fd.get('notes') || '').trim(),
+    backfilled: late, reason: late ? (fd.get('reason') || '').trim() : '', entered: now });
+  openForm = null; save(); draw();
+});
+
+(async () => {
+  [facs, tix, staff] = await Promise.all(['facilities', 'tickets', 'it_staff'].map(npData));
+  try { const r = await fetch('/api/rounds'); if (r.ok) data = Object.assign(data, await r.json()); } catch {}
+  data.schedule = data.schedule || {}; data.log = data.log || []; data.reschedules = data.reschedules || [];
+  const p = staff.find(x => x.id === actAs); if (p) me = p.name; else actAs = '';
+  if (testing()) data = JSON.parse(JSON.stringify(data));
+  draw();
+})();
+
+</script>
+</body>
+</html>

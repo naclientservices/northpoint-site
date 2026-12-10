@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Policies · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="pol-switch animate-1"><a href="/policies/" class="on" aria-current="page">Library</a><a href="/policies/workbench/">Workbench</a></div>
+      <div class="lib-search animate-2"><input type="search" id="q" placeholder="Search policies…" aria-label="Search policies"></div>
+      <div id="s1"></div>
+      <div class="lib-shelf animate-3" id="current"></div>
+      <div id="s2"></div>
+      <div class="lib-shelf soon animate-4" id="coming"></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('policies');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Policies', desc: "What's in effect." });
+const SL = { not_started: 'Not started', drafting: 'Drafting', ready_for_legal: 'Ready for Legal', with_legal: 'With Legal', approved: 'Approved', published: 'Published' };
+(async () => {
+  const src = await npSource();
+  const all = (await npData('policies')).map(p => ({ ...p, id: p.number || p.title }));
+  let tracker = { entries: {} };
+  try { const r = await fetch('/api/policy-tracker'); if (r.ok) tracker = await r.json(); } catch {}
+  const current = all.filter(p => p.file), coming = all.filter(p => !p.file);
+  const book = p => `<button type="button" class="lib-book" data-url="/data/${src}/policies/${encodeURIComponent(p.file)}" data-title="${npEsc(p.title)}">
+      <span class="lib-spine"></span>
+      <span class="lib-emoji">${p.emoji || '📄'}</span>
+      <span class="lib-num">${npEsc(p.number || '')}</span>
+      <span class="lib-title">${npEsc(p.title)}</span>
+      <span class="lib-sum">${npEsc(p.summary || '')}</span>
+      <span class="lib-meta">Effective ${npEsc(p.updated || '—')}<span class="lib-open">Read →</span></span>
+    </button>`;
+  const soon = p => {
+    const st = (tracker.entries && tracker.entries[p.id] && tracker.entries[p.id].status) || 'not_started';
+    return `<div class="lib-book soon"><span class="lib-emoji">${p.emoji || '📄'}</span>
+      <span class="lib-title">${npEsc(p.title)}</span>
+      <span class="lib-sum">${npEsc(p.summary || '')}</span>
+      <span class="lib-meta"><span class="st-${st}">${SL[st]}</span>${p.kind === 'procedure' ? ' · Procedure' : ''}</span></div>`;
+  };
+  const draw = q => {
+    const m = p => !q || (p.title + ' ' + (p.summary || '') + ' ' + (p.number || '')).toLowerCase().includes(q);
+    const c = current.filter(m), n = coming.filter(m);
+    document.getElementById('s1').innerHTML = npSection(`In effect · ${c.length}`);
+    document.getElementById('current').innerHTML = c.map(book).join('') || '<p class="note">No matches.</p>';
+    document.getElementById('s2').innerHTML = n.length ? npSection(`In the works · ${n.length}`) : '';
+    document.getElementById('coming').innerHTML = n.map(soon).join('');
+    document.querySelectorAll('.lib-book[data-url]').forEach(b => b.onclick = () => npViewDoc(b.dataset.url, b.dataset.title));
+  };
+  document.getElementById('q').oninput = e => draw(e.target.value.toLowerCase().trim());
+  draw('');
+})();
+
+</script>
+</body>
+</html>

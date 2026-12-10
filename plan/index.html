@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2027 Plan · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div id="pl" class="animate-2"></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('plan');
+
+let P = null, A = [], edits = {};
+const LEVELS = ['Initial', 'Repeatable', 'Defined', 'Managed', 'Optimizing'];
+const areaOf = id => A.find(a => a.id === id) || { id, name: id };
+const projOf = id => P.projects.find(p => p.id === id);
+const pips = (n, t) => `<span class="pl-pips" title="${n} of 5, target ${t}">${[1, 2, 3, 4, 5].map(k => `<i class="${k <= n ? 'on' : ''} ${k === t ? 'tgt' : ''}"></i>`).join('')}</span>`;
+const steps = ph => `<div class="pl-steps" title="${npEsc(P.phases[ph])}">${P.phases.map((s, i) => `<i class="${i < ph ? 'done' : i === ph ? 'now' : ''}"></i>`).join('')}</div><div class="pl-phase">${npEsc(P.phases[ph])}</div>`;
+const costTxt = () => `Estimate by ${npEsc(P.cost_due)}`;
+const sec = t => `<div class="v2-section"><span>${npEsc(t)}</span><i></i></div>`;
+
+function projCard(p) {
+  const a = areaOf(p.area);
+  return `<a class="v2-card pl-proj" href="#project=${p.id}">
+    <div class="pl-tag">${npEsc(a.name)}</div>
+    <h2>${npEsc(p.name)}</h2><p>${npEsc(p.line)}</p>
+    ${steps(p.phase)}
+    <div class="pl-next"><b>Next</b> ${npEsc(p.next)}</div>
+    <div class="pl-cost">Cost: ${costTxt()}</div></a>`;
+}
+
+function overview() {
+  npHead({ title: `${P.year} Plan`, eyebrow: 'IT' });
+  npCrumbs([{ label: `${P.year} Plan` }]);
+  return `${sec('Projects')}<div class="pl-projs">${P.projects.map(projCard).join('')}</div>
+    ${sec('Areas')}<div class="pl-areas">${A.map(a => {
+      const v = P.areas[a.id] || {}, p = P.projects.find(x => x.area === a.id);
+      return `<a class="v2-card pl-area" href="#area=${a.id}">
+        <div class="pl-area-top"><b>${npEsc(a.name)}</b>${pips(a.score, a.target)}</div>
+        <p>${npEsc(v.headline || a.desc)}</p>
+        <div class="pl-area-foot">${p ? `<span class="pl-chip">${npEsc(p.name)} · ${npEsc(P.phases[p.phase])}</span>` : '<span class="pl-chip quiet">Kept running</span>'}</div></a>`;
+    }).join('')}</div>
+    <p class="note pl-note">Dots: where each area stands out of 5. The ring marks its target. Click any card for more.</p>`;
+}
+
+function area(id) {
+  const a = areaOf(id), v = P.areas[id] || {}, ps = P.projects.filter(p => p.area === id);
+  npHead({ title: a.name, desc: a.desc, eyebrow: `${P.year} Plan · Area` });
+  npCrumbs([{ label: `${P.year} Plan`, href: '#' }, { label: a.name }]);
+  const lv = a.levels || [];
+  return `<div class="pl-two">
+      <div class="v2-card"><h3>Delivered</h3><ul class="pl-list">${(v.value || []).map(t => `<li>${npEsc(t)}</li>`).join('') || '<li class="quiet">Nothing logged yet.</li>'}</ul>
+        ${v.coming ? `<div class="pl-coming"><b>Coming</b> ${npEsc(v.coming)}</div>` : ''}</div>
+      <div class="v2-card"><h3>Where we are</h3>
+        <div class="pl-level"><span class="big">${a.score}<small>/5</small></span><div><b>${LEVELS[a.score - 1] || '—'}</b><span>Target ${a.target} · ${LEVELS[a.target - 1] || '—'}</span></div>${pips(a.score, a.target)}</div>
+        ${lv[a.score - 1] ? `<p class="pl-lvtxt"><b>Now.</b> ${npEsc(lv[a.score - 1])}</p>` : ''}
+        ${a.score < 5 && lv[a.score] ? `<p class="pl-lvtxt"><b>${a.score < a.target ? 'Next' : 'Above target'}.</b> ${a.score < a.target ? npEsc(lv[a.score]) : 'Held here on purpose: going higher costs more than it returns.'}</p>` : ''}
+        <a class="pl-more" href="/basics/">Scoring in IT Basics →</a></div>
+    </div>
+    ${sec(`${P.year} project`)}${ps.length ? `<div class="pl-projs">${ps.map(projCard).join('')}</div>` : '<p class="note">No new project here in ' + P.year + '. IT keeps it running.</p>'}
+    ${(v.risks || []).length ? sec('Risks we carry') + `<div class="v2-card"><ul class="pl-list risk">${v.risks.map(t => `<li>${npEsc(t)}</li>`).join('')}</ul></div>` : ''}`;
+}
+
+function project(id) {
+  const p = projOf(id); if (!p) return overview();
+  const a = areaOf(p.area);
+  npHead({ title: p.name, desc: p.line, eyebrow: `${P.year} Plan · Project` });
+  npCrumbs([{ label: `${P.year} Plan`, href: '#' }, { label: a.name, href: `#area=${a.id}` }, { label: p.name }]);
+  const tbl = (cols, rows) => `<div class="table-wrap"><table><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+  return `<div class="pl-stats">
+      <div class="v2-card"><h3>Status</h3>${steps(p.phase)}</div>
+      <div class="v2-card"><h3>Area</h3><a class="pl-big-link" href="#area=${a.id}">${npEsc(a.name)}</a><div class="sub">${a.score}/5 now, target ${a.target}</div></div>
+      <div class="v2-card"><h3>Cost</h3><div class="pl-big">Scoping</div><div class="sub">${costTxt()}</div></div>
+      <div class="v2-card"><h3>Next</h3><p>${npEsc(p.next)}</p></div>
+    </div>
+    <div class="pl-two">
+      <div class="v2-card"><h3>Why</h3><p>${npEsc(p.why)}</p></div>
+      <div class="v2-card"><h3>Where it stands</h3><p>${npEsc(p.now)}</p></div>
+    </div>
+    ${sec('Objective and key results')}
+    <p class="pl-obj">${npEsc(p.objective)}</p>
+    ${tbl(['Key result', 'Today', `End of ${P.year}`], p.krs.map(k => `<tr><td class="first">${npEsc(k.kr)}</td><td>${npEsc(k.base)}</td><td>${npEsc(k.target)}</td></tr>`))}
+    ${sec('KPIs')}
+    ${tbl(['Measure', 'Now', 'Target', 'Source'], p.kpis.map(k => `<tr><td class="first">${npEsc(k.name)}</td><td>${npEsc(k.now)}</td><td>${npEsc(k.target)}</td><td>${npEsc(k.source)}</td></tr>`))}
+    ${sec(`${P.year}, by quarter`)}
+    <div class="pl-qs">${p.milestones.map(m => `<div class="v2-card ${m.done ? 'done' : ''}"><h3>${npEsc(m.q)}${m.done ? ' <span class="pill closed">Done</span>' : ''}</h3><p>${npEsc(m.t)}</p></div>`).join('')}</div>
+    ${sec('Cost and benefit')}
+    <div class="pl-two">
+      <div class="v2-card"><h3>Benefit</h3><ul class="pl-list">${p.benefit.map(t => `<li>${npEsc(t)}</li>`).join('')}</ul></div>
+      <div class="v2-card"><h3>Cost</h3><ul class="pl-list">${p.cost.map(t => `<li>${npEsc(t)}</li>`).join('')}</ul><div class="pl-coming"><b>Estimate</b> by ${npEsc(P.cost_due)}</div></div>
+    </div>`;
+}
+
+function route() {
+  if (!P) return;
+  const h = new URLSearchParams(location.hash.slice(1));
+  const el = document.getElementById('pl');
+  el.classList.toggle('pl-on-area', !!h.get('area') && !h.get('project'));
+  el.innerHTML = h.get('project') ? project(h.get('project')) : h.get('area') ? area(h.get('area')) : overview();
+  el.classList.remove('animate-2'); void el.offsetWidth; el.classList.add('animate-2');
+  scrollTo(0, 0);
+}
+addEventListener('hashchange', route);
+(async () => {
+  const [plan, basics, ed] = await Promise.all([npData('it_plan'), npData('it_basics'), npStoreGet('basics-scores')]);
+  if (!plan || !plan.projects) { document.getElementById('pl').innerHTML = '<p class="note">The plan isn\'t loaded yet.</p>'; return; }
+  P = plan; edits = ed || {};
+  A = (basics || []).map(a => ({ ...a, score: edits[a.id] && edits[a.id].score !== undefined ? +edits[a.id].score : a.score }));
+  route();
+})();
+
+</script>
+</body>
+</html>

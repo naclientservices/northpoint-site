@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Access Audit · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="pol-switch animate-1 no-print"><a href="/software/">Inventory</a><a href="/software/data-access/" class="on" aria-current="page">Data access audit</a></div>
+      <div class="v2-grid animate-2" id="cards" style="margin-bottom:20px"></div>
+      <div class="daa-legend animate-2" id="legend"></div>
+      <div class="pol-bar animate-2 no-print">
+        <nav class="role-tabs" id="views" role="tablist"></nav>
+        <div class="pol-actions">
+          <span class="note" id="saved" role="status"></span>
+          <button type="button" class="pol-btn" id="print">Print</button>
+          <button type="button" class="pol-btn primary" id="export">Export to Excel</button>
+        </div>
+      </div>
+      <div id="out" class="animate-3"></div>
+      <p class="note daa-foot">Built from the March 2026 software inventory and UKG roles, with additions from Legal's review (Mar 26). Role titles, not individuals. Access levels are estimates until each system owner verifies them.</p>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('software');
+
+npCrumbs([{ label: 'Software', href: '/software/' }, { label: 'Data access audit' }]);
+document.getElementById('head').innerHTML = npHead({ title: 'Intracompany Data Access Audit', desc: 'Who can reach what.' });
+const DT = [['patient', 'Patient / PHI', '#dc2626'], ['census', 'Census', '#ea580c'], ['financial', 'Financial', '#ca8a04'], ['employee', 'Employee / HR', '#2563eb'], ['operational', 'Operational', '#16a34a']];
+const DTL = Object.fromEntries(DT.map(([k, l, c]) => [k, { l, c }]));
+const TIERS = { critical: 0, high: 1, moderate: 2, low: 3 };
+const TIER_TXT = { critical: 'Critical', high: 'High', moderate: 'Moderate', low: 'Low' };
+let rows = [], ver = { verified: {} }, view = 'system', saveTimer;
+const key = r => r.system + '|' + r.role;
+const chips = r => (r.data || []).map(k => `<span class="dt-chip" style="--c:${DTL[k].c}">${npEsc(DTL[k].l)}</span>`).join('');
+
+async function save() {
+  if (testing()) { document.getElementById('saved').textContent = 'Test mode: not saved'; return; }
+  clearTimeout(saveTimer);
+  document.getElementById('saved').textContent = 'Saving…';
+  saveTimer = setTimeout(async () => {
+    try { const r = await fetch('/api/daa', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ver) });
+      document.getElementById('saved').textContent = r.ok ? 'Saved' : "Couldn't save"; }
+    catch { document.getElementById('saved').textContent = "Couldn't save"; }
+  }, 300);
+}
+const vCell = r => { const v = ver.verified[key(r)];
+  return `<button type="button" class="daa-v ${v ? 'on' : ''}" data-k="${npEsc(key(r))}" title="${v ? 'Verified by ' + npEsc(v.by) + ' on ' + npEsc(v.at) + '. Click to undo.' : 'Mark verified by the system owner'}">${v ? `✓ Verified <small>${npEsc(new Date(v.at + 'T00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}</small>` : 'Needs verification'}</button>`; };
+
+function draw() {
+  const systems = [...new Set(rows.map(r => r.system))];
+  const vcount = rows.filter(r => ver.verified[key(r)]).length;
+  const phiSys = new Set(rows.filter(r => (r.data || []).includes('patient')).map(r => r.system));
+  const card = (h, big, sub = '') => `<div class="v2-card accent"><h3>${h}</h3><div class="big">${big}</div><div class="sub">${sub}</div></div>`;
+  document.getElementById('cards').innerHTML =
+    card('Systems' + npInfo('Every software system NACS staff use that holds company or facility data, including historical systems whose old records are still reachable.'), systems.length, `${rows.filter(r => r.status === 'historical').map(r => r.system).filter((v, i, a) => a.indexOf(v) === i).length} historical`) +
+    card('Role-to-system access' + npInfo('Each line is one NACS job role with access to one system. We track roles, not people, because access should come from the job: when someone joins, leaves, or changes jobs, their access follows the role. 65 lines means 65 places to check.'), rows.length, 'entries') +
+    card('Reach patient data' + npInfo('Systems where at least one NACS role can see patient information (PHI). These carry the most HIPAA risk, so they get reviewed first.'), phiSys.size, 'systems with PHI') +
+    card('Verified by owners' + npInfo('How many lines the system owner has confirmed are accurate: the role really has this access, at this level. Until verified, each line is IT’s best estimate from the March inventory and UKG roles.'), `${vcount}<span class="daa-of"> / ${rows.length}</span>`, `<span class="daa-bar"><i style="width:${Math.round(100 * vcount / rows.length)}%"></i></span>`);
+  const DT_TIP = {
+    patient: 'Anything about a resident: charts, billing, therapy notes. HIPAA-protected.',
+    census: 'Counts and movement of residents: admissions, discharges, occupancy, payer mix. Often names too, so close to PHI.',
+    financial: 'Company money: ledger, payables, banking, leases.',
+    employee: 'Staff records: payroll, benefits, personnel files, claims.',
+    operational: 'How things run: devices, network, cameras, shared drives. Not personal data on its own.' };
+  const TIER_TIP = {
+    critical: 'Reaches patient data. A breach here is a reportable HIPAA event. Review first.',
+    high: 'Reaches employee or financial data. Serious if exposed, not HIPAA-reportable.',
+    moderate: 'Operational access that could expose sensitive data indirectly (remote access, shared drives, cameras).',
+    low: 'Limited data, small blast radius.' };
+  document.getElementById('legend').innerHTML = '<span class="lg-h">Data</span>' + DT.map(([k, l, c]) => `<span${npTipAttr(DT_TIP[k])}><b style="background:${c}"></b>${l}</span>`).join('') +
+    '<span class="sep"></span><span class="lg-h">Risk</span>' + Object.entries(TIER_TXT).map(([k, l]) => `<span class="tier t-${k}"${npTipAttr(TIER_TIP[k])}>${l}</span>`).join('');
+
+  const V = [['system', 'By system'], ['data', 'By data type'], ['role', 'By role']];
+  document.getElementById('views').innerHTML = V.map(([k, l]) => `<button type="button" role="tab" class="role-tab ${k === view ? 'on' : ''}" aria-selected="${k === view}" data-v="${k}">${l}</button>`).join('');
+  document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
+  const WHY = {
+    system: '<b>Use this to verify.</b> One system at a time, sorted by risk. Walk each owner through their system and tick each line they confirm.',
+    data: '<b>Use this to spot risk.</b> Which systems hold which kinds of data. Look down the Patient / PHI column: every dot there is a place NACS can reach patient information and needs a reason to.',
+    role: '<b>Use this for onboarding and offboarding.</b> Everything one job role can reach. When someone joins, leaves, or changes jobs, this is the list to grant or remove.',
+  };
+  let why = document.getElementById('why');
+  if (!why) { why = document.createElement('p'); why.id = 'why'; why.className = 'view-why'; document.getElementById('out').before(why); }
+  why.innerHTML = WHY[view];
+
+  const out = document.getElementById('out');
+  const sysSorted = systems.slice().sort((a, b) => {
+    const ta = TIERS[rows.find(r => r.system === a).tier] ?? 9, tb = TIERS[rows.find(r => r.system === b).tier] ?? 9;
+    return ta - tb || a.localeCompare(b);
+  });
+  if (view === 'system') {
+    out.innerHTML = sysSorted.map(sys => {
+      const rs = rows.filter(r => r.system === sys), t = rs[0].tier, hist = rs.some(r => r.status === 'historical');
+      const notes = [...new Set(rs.map(r => r.notes).filter(Boolean))];
+      return `<section class="daa-sys">
+        <header class="daa-head"><h3>${npEsc(sys)}</h3><span class="tier t-${t}">${TIER_TXT[t] || t}</span>${hist ? '<span class="tier t-hist">Historical</span>' : ''}${rs[0].custodian ? `<span class="note">Custodian: ${npEsc(rs[0].custodian)}</span>` : ''}</header>
+        <div class="table-wrap"><table><thead><tr><th>NACS role</th><th>Access</th><th>Data</th><th class="no-print-col">Owner check${npInfo('Ask the system owner: does this role really have this access? If yes, click to mark it verified (it records who and when). If not, note it and fix the access. Goal: every line verified once a quarter.')}</th></tr></thead><tbody>
+        ${rs.map(r => `<tr><td class="first">${npEsc(r.role)}</td><td>${npEsc(r.access)}</td><td>${chips(r)}</td><td>${vCell(r)}</td></tr>`).join('')}
+        </tbody></table></div>${notes.map(n => `<p class="daa-note">${npEsc(n)}</p>`).join('')}</section>`;
+    }).join('');
+  } else if (view === 'data') {
+    out.innerHTML = `<div class="table-wrap"><table class="daa-matrix"><thead><tr><th>System</th>${DT.map(([k, l, c]) => `<th><span class="dt-dot" style="background:${c}"></span>${l}</th>`).join('')}<th>Roles</th></tr></thead><tbody>` +
+      sysSorted.map(sys => { const rs = rows.filter(r => r.system === sys);
+        return `<tr><td class="first">${npEsc(sys)} <span class="tier t-${rs[0].tier}">${TIER_TXT[rs[0].tier]}</span></td>${DT.map(([k, , c]) => { const n = rs.filter(r => (r.data || []).includes(k));
+          return `<td class="mx">${n.length ? `<span class="mx-dot" style="background:${c}" title="${npEsc(n.map(r => r.role).join(', '))}">${n.length}</span>` : ''}</td>`; }).join('')}<td>${rs.length}</td></tr>`; }).join('') + '</tbody></table></div>';
+  } else {
+    const roles = [...new Set(rows.map(r => r.role))].sort();
+    out.innerHTML = `<div class="table-wrap"><table><thead><tr><th>NACS role</th><th>Systems</th><th>Highest data sensitivity</th></tr></thead><tbody>` +
+      roles.map(role => { const rs = rows.filter(r => r.role === role); const top = rs.map(r => r.tier).sort((a, b) => (TIERS[a] ?? 9) - (TIERS[b] ?? 9))[0];
+        return `<tr><td class="first">${npEsc(role)}</td><td>${rs.map(r => npEsc(r.system)).join(', ')}</td><td><span class="tier t-${top}">${TIER_TXT[top]}</span> ${[...new Set(rs.flatMap(r => r.data || []))].map(k => `<span class="dt-chip" style="--c:${DTL[k].c}">${DTL[k].l}</span>`).join('')}</td></tr>`; }).join('') + '</tbody></table></div>';
+  }
+  out.querySelectorAll('.daa-v').forEach(b => b.onclick = () => {
+    const k = b.dataset.k;
+    if (ver.verified[k]) delete ver.verified[k];
+    else ver.verified[k] = { by: NP_CONFIG.user.fullName, at: npISO(new Date()) };
+    save(); draw();
+  });
+}
+
+document.getElementById('print').onclick = () => { view = 'system'; draw(); setTimeout(() => window.print(), 50); };
+document.getElementById('export').onclick = () => {
+  const head = ['System', 'Status', 'Sensitivity', 'NACS role', 'Access', 'Patient/PHI', 'Census', 'Financial', 'Employee/HR', 'Operational', 'Custodian', 'Verified', 'Verified by', 'Verified on', 'Notes', 'Source'];
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = rows.map(r => { const v = ver.verified[key(r)] || {};
+    return [r.system, r.status, TIER_TXT[r.tier] || r.tier, r.role, r.access, ...DT.map(([k]) => (r.data || []).includes(k) ? 'Yes' : ''), r.custodian || '', v.at ? 'Yes' : 'No', v.by || '', v.at || '', r.notes || '', r.source || ''].map(q).join(','); });
+  const blob = new Blob(['\uFEFF' + [head.map(q).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `NACS Data Access Audit ${npISO(new Date())}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+
+(async () => {
+  rows = await npData('data_access');
+  try { const r = await fetch('/api/daa'); if (r.ok) ver = Object.assign(ver, await r.json()); } catch {}
+  ver.verified = ver.verified || {};
+  draw();
+})();
+
+</script>
+</body>
+</html>

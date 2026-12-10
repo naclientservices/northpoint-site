@@ -1,0 +1,745 @@
+// Northpoint v2 — shared shell: rail (nav, theme, alerts, profile), page header, data, tables.
+// Data source is swappable: 'sample' reads /data/sample/*.json.
+// Real data (company Supabase) gets wired on the Lenovo. Never commit real data.
+
+const NP_CONFIG = {
+  source: 'sample',           // 'sample' | 'supabase'
+  supabaseUrl: '',            // company project, set on the Lenovo
+  supabaseKey: '',            // publishable key only
+  ticketEndpoint: '',         // server-side FreeScout proxy, set on the Lenovo
+  user: { name: 'Anthony', fullName: 'Anthony Trujillo', role: 'IT Director', initials: 'AT' },
+};
+
+const I = {
+  facilities: '<path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+  tickets:    '<path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/>',
+  software:   '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
+  hardware:   '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>',
+  network:    '<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>',
+  phones:     '<path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72c.13.96.36 1.9.7 2.81a2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0122 16.92z"/>',
+  policies:   '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  roles:      '<path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/>',
+  map:        '<polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/>',
+  rounds:     '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><polyline points="9 16 11 18 15 14"/>',
+  ops:        '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+  plan:       '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>',
+  basics:     '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+  team:       '<path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/>',
+  hub:        '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+};
+const NP_COMPASS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 5l2.5 7L12 19l-2.5-7z" fill="currentColor" stroke="none"/></svg>';
+
+// The whiteboard, in order. status: built | building | planned
+const NP_MODULES = [
+  { id: 'rounds',     label: 'Rounds',                   href: '/rounds/',     emoji: '🗓️', tint: 'rgba(14,165,233,0.15)', status: 'built',    desc: 'Your check-in rhythm: who to call today, what to cover, and how it went.' },
+  { id: 'plan',       label: '2027 Plan',                href: '/plan/',       emoji: '🧭', tint: 'rgba(99,102,241,0.15)', status: 'built',    ctx: 'IT', desc: 'Three projects and eight areas: status, value, OKRs and KPIs at a glance.' },
+  { id: 'ops',        label: 'IT Operations',            href: '/ops/',        emoji: '📈', tint: 'rgba(235,104,52,0.15)', status: 'built',    desc: 'Where IT\'s time goes, the four types of work, and the technical debt we carry.' },
+  { id: 'basics',     label: 'IT Basics',                href: '/basics/',     emoji: '🎯', tint: 'rgba(37,99,235,0.15)',  status: 'built',    desc: 'Eight fundamentals, scored out of 5, each tied to the work that moves it.' },
+  { id: 'facilities', label: 'Facilities',               href: '/facilities/', emoji: '🏥', tint: 'rgba(45,95,180,0.15)', status: 'built',    desc: 'Every facility on one page: last visit, nearest IT, open tickets, leadership, assets.' },
+  { id: 'software',   label: 'Software Assets',          href: '/software/',   emoji: '🧩', tint: 'rgba(20,184,166,0.15)', status: 'built',    ctx: 'Company-wide', desc: 'What we run, who owns it, what it costs, where the data lives.' },
+  { id: 'hardware',   label: 'Hardware',                 href: '/hardware/',   emoji: '🖥️', tint: 'rgba(59,130,246,0.15)', status: 'building', desc: 'Devices by facility, synced from NinjaOne and Apple Business Manager.' },
+  { id: 'network',    label: 'VMs & IP Index',           href: '/network/',    emoji: '🛰️', tint: 'rgba(6,182,212,0.15)',  status: 'built',    ctx: 'Company-wide', desc: 'Virtual machines, hosts, and address space.' },
+  { id: 'phones',     label: 'Phones',                   href: '/phones/',     emoji: '📞', tint: 'rgba(236,72,153,0.15)', status: 'built',    desc: 'Main lines, fax, carriers, and extensions by facility.' },
+  { id: 'policies',   label: 'Policies',                 href: '/policies/',   emoji: '🛡️', tint: 'rgba(234,179,8,0.15)',  status: 'built',    ctx: 'Company-wide', desc: 'IT policies in plain language.' },
+  { id: 'team',       label: 'IT Team',                  href: '/team/',       emoji: '🧑‍💻', tint: 'rgba(20,184,166,0.15)', status: 'built',    ctx: 'IT team', desc: 'Who is on deck.' },
+  { id: 'roles',      label: 'Roles & Responsibilities', href: '/roles/',      emoji: '👥', tint: 'rgba(245,158,11,0.15)', status: 'built',    ctx: 'IT team', desc: 'Who owns each area of IT, and who backs them up.' },
+  { id: 'map',        label: 'Facility Map',             href: '/map/',        emoji: '🗺️', tint: 'rgba(16,185,129,0.15)', status: 'built',    desc: 'Every facility, and the service center.' },
+];
+
+// ── Data ──
+// Uses data/local/ (git-ignored, this machine only) when present, else sample data.
+let _npSourceP = null;
+function npSource() {
+  return _npSourceP || (_npSourceP = fetch('/data/local/facilities.json', { method: 'HEAD', cache: 'no-store' })
+    .then(r => (r.ok ? 'local' : 'sample')).catch(() => 'sample'));
+}
+const _npCache = {};
+async function npData(name) {
+  if (_npCache[name]) return _npCache[name];
+  if (name === 'hardware') {   // live from NinjaOne when connected
+    try { const j = await (await fetch('/api/hardware', { cache: 'no-store' })).json();
+      if (j.mode === 'live') return (_npCache[name] = j.devices); } catch {}
+  }
+  const src = await npSource();
+  const res = await fetch(`/data/${src}/${name}.json`, { cache: 'no-store' });
+  if (!res.ok) return (_npCache[name] = []);   // dataset not provided yet
+  return (_npCache[name] = await res.json());
+}
+
+// ── Helpers ──
+const npEsc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const npSvg = (k, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ${extra}>${I[k]}</svg>`;
+function npDaysAgo(iso) {
+  if (!iso) return null;
+  return Math.floor((Date.now() - new Date(iso.length === 10 ? iso + 'T00:00:00' : iso)) / 86400000);
+}
+function npAgo(iso) {
+  if (!iso) return '—';
+  const d = npDaysAgo(iso);
+  return d === 0 ? 'today' : d === 1 ? 'yesterday' : d < 0 ? `in ${-d}d` : `${d}d ago`;
+}
+const npInitials = n => String(n || '').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+function npGreeting() {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+// ── Theme (apply before paint) ──
+(function () {
+  const t = localStorage.getItem('np-theme') ||
+    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  if (t === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+}());
+
+// ── Shell: one navigation. The rail holds nav, theme, alerts and profile.
+// The top of the page is a slim strip (fire banner, breadcrumbs, status) and a per-page header.
+const NP_ICON_MOON = '<path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>';
+const NP_ICON_SUN = '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>';
+const NP_ICON_BELL = '<path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/>';
+
+function npShell(activeId) {
+  if (activeId) document.body.classList.add('mod-' + activeId);
+  const u = NP_CONFIG.user;
+  const mod = NP_MODULES.find(m => m.id === activeId);
+
+  const mount = document.getElementById('rail-mount');
+  mount.innerHTML = `
+  <aside class="rail" id="np-rail">
+    <button class="rail-toggle" id="rail-toggle-btn" title="Pin open" aria-label="Pin the menu open">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+    </button>
+    <div class="rail-logo-row">
+      <a href="/dashboard/" class="rail-logo" aria-label="Northpoint home">${NP_COMPASS}</a>
+      <span class="rail-logo-label">Northpoint</span>
+      <button type="button" class="rail-menu-btn" id="rail-menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="np-rail-nav">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+      </button>
+    </div>
+    <nav class="rail-nav" id="np-rail-nav" aria-label="Main">
+      <a href="/dashboard/" class="rail-item ${!activeId ? 'active' : ''}"${!activeId ? ' aria-current="page"' : ''}>${npSvg('hub')}<span class="rail-item-label">Overview</span></a>
+      ${NP_MODULES.map(m => `
+      <a href="${m.href}" class="rail-item ${m.id === activeId ? 'active' : ''}"${m.id === activeId ? ' aria-current="page"' : ''}>${npSvg(m.id)}<span class="rail-item-label">${m.label}</span></a>`).join('')}
+    </nav>
+    <div class="rail-foot">
+      <button type="button" class="rail-item rail-btn" id="np-theme" aria-label="Toggle theme">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" id="np-theme-icon"></svg><span class="rail-item-label" id="np-theme-label">Theme</span>
+      </button>
+      <button type="button" class="rail-item rail-btn" id="np-bell" aria-label="Alerts" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${NP_ICON_BELL}</svg><span class="rail-badge" id="np-bell-count" hidden></span><span class="rail-item-label">Alerts</span>
+      </button>
+      <button type="button" class="rail-item rail-btn rail-me" id="np-me" aria-label="Profile" aria-haspopup="true" aria-expanded="false">
+        <span class="rail-me-av">${npEsc(u.initials)}</span>
+        <span class="rail-item-label rail-me-txt"><b>${npEsc(u.fullName)}</b><small>${npEsc(u.role)}</small></span>
+      </button>
+    </div>
+  </aside>`;
+
+  // Menus live outside the rail (it clips), positioned next to their button
+  const menuHost = document.createElement('div');
+  menuHost.innerHTML = `
+    <div class="tb-menu rail-menu" id="np-alerts" role="dialog" aria-label="Alerts">
+      <div class="tb-menu-hd">Alerts</div>
+      <div id="np-alert-list"><div class="tb-empty">Loading…</div></div>
+    </div>
+    <div class="tb-menu rail-menu" id="np-profile" role="menu" aria-label="Profile">
+      <div class="tb-me">
+        <div class="tb-me-avatar">${npEsc(u.initials)}</div>
+        <div><div class="tb-me-name">${npEsc(u.fullName)}</div><div class="tb-me-role">${npEsc(u.role)}</div></div>
+      </div>
+      <a class="tb-item" href="/roles/" role="menuitem">My responsibilities</a>
+      <div class="tb-sep"></div>
+      <span class="tb-item soon">Settings <em>soon</em></span>
+      <button type="button" class="tb-item tb-signout" role="menuitem" onclick="npSignOut()">Sign out</button>
+    </div>`;
+  while (menuHost.firstElementChild) document.body.appendChild(menuHost.firstElementChild);
+
+  const rail = document.getElementById('np-rail');
+  const toggleBtn = document.getElementById('rail-toggle-btn');
+  const mobile = () => matchMedia('(max-width: 640px)').matches;
+  let pinned = localStorage.getItem('np-rail-pinned') === 'true';
+  let hoverTimer;
+  const anyMenu = () => !!document.querySelector('.rail-menu.open');
+  const openRail = () => { if (!mobile()) rail.classList.add('is-open'); };
+  const closeRail = () => { if (!pinned && !anyMenu() && !rail.matches(':hover')) rail.classList.remove('is-open'); };
+  if (pinned) openRail();
+  rail.addEventListener('mouseenter', () => { clearTimeout(hoverTimer); openRail(); });
+  rail.addEventListener('mouseleave', () => { hoverTimer = setTimeout(closeRail, 120); });
+  rail.addEventListener('focusin', openRail);
+  rail.addEventListener('focusout', e => { if (!rail.contains(e.relatedTarget)) hoverTimer = setTimeout(closeRail, 120); });
+  toggleBtn.addEventListener('click', e => {
+    e.preventDefault(); e.stopPropagation();
+    pinned = !pinned;
+    localStorage.setItem('np-rail-pinned', pinned);
+    pinned ? openRail() : rail.classList.remove('is-open');
+  });
+  // Phone: the rail is a top bar; the menu button opens the nav
+  const menuBtn = document.getElementById('rail-menu-btn');
+  menuBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    const open = rail.classList.toggle('m-open');
+    menuBtn.setAttribute('aria-expanded', open);
+  });
+
+  // Strip + page header
+  const top = document.querySelector('.topbar');
+  top.innerHTML = `
+    <div class="np-strip">
+      <nav class="np-crumbs" aria-label="Breadcrumb"><a href="/dashboard/" class="np-home">Northpoint</a><span id="np-crumbs"></span></nav>
+      <div class="topbar-status" id="np-sys"><span class="status-dot"></span><span>Status</span></div>
+    </div>
+    <div class="np-pagehead" id="np-pagehead" hidden>
+      <div class="np-ph-text" id="np-ph-text"></div>
+      <div class="np-ph-tools" id="np-ph-tools"></div>
+    </div>`;
+  if (mod) npCrumbs([{ label: mod.label }]);
+
+  // Menus
+  const menus = [['np-bell', 'np-alerts'], ['np-me', 'np-profile']];
+  const place = (btn, menu) => {
+    const b = btn.getBoundingClientRect();
+    if (mobile()) {
+      Object.assign(menu.style, { top: (rail.getBoundingClientRect().bottom + 8) + 'px', right: '8px', left: 'auto', bottom: 'auto' });
+    } else {
+      // The rail may still be widening; place against its open width
+      const w = rail.classList.contains('is-open') ? parseFloat(getComputedStyle(rail).getPropertyValue('--rail-expanded')) || 220 : rail.offsetWidth;
+      Object.assign(menu.style, { left: (w + 10) + 'px', bottom: Math.max(8, innerHeight - b.bottom) + 'px', top: 'auto', right: 'auto' });
+    }
+  };
+  const closeMenus = () => {
+    menus.forEach(([b, m]) => { document.getElementById(m).classList.remove('open'); document.getElementById(b).setAttribute('aria-expanded', 'false'); });
+    setTimeout(closeRail, 120);
+  };
+  menus.forEach(([btn, menu]) => {
+    const b = document.getElementById(btn), m = document.getElementById(menu);
+    b.addEventListener('click', e => {
+      e.stopPropagation();
+      const was = m.classList.contains('open');
+      menus.forEach(([ob, om]) => { document.getElementById(om).classList.remove('open'); document.getElementById(ob).setAttribute('aria-expanded', 'false'); });
+      if (!was) { openRail(); place(b, m); m.classList.add('open'); b.setAttribute('aria-expanded', 'true'); }
+      else closeRail();
+    });
+  });
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.tb-menu') && anyMenu()) closeMenus();
+    if (!e.target.closest('.rail') && rail.classList.contains('m-open')) { rail.classList.remove('m-open'); menuBtn.setAttribute('aria-expanded', 'false'); }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const open = menus.find(([, m]) => document.getElementById(m).classList.contains('open'));
+    if (open) { closeMenus(); document.getElementById(open[0]).focus(); }
+    rail.classList.remove('m-open'); menuBtn.setAttribute('aria-expanded', 'false');
+  });
+  addEventListener('resize', () => menus.forEach(([b, m]) => { const mm = document.getElementById(m); if (mm.classList.contains('open')) place(document.getElementById(b), mm); }));
+
+  npLoadAlerts();
+  npFireBanner();
+  npUptimeLive(up => {
+    const el = document.getElementById('np-sys'); if (!el) return;
+    const down = (up.monitors || []).filter(m => m.status === 'down').length;
+    el.classList.toggle('bad', down > 0);
+    el.classList.toggle('off', up.mode !== 'live');
+    el.querySelector('span:last-child').textContent = up.mode !== 'live' ? 'Monitoring not connected'
+      : down ? `${down} monitor${down === 1 ? '' : 's'} down` : 'All systems operational';
+  });
+
+  // Theme
+  const sync = () => {
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    document.getElementById('np-theme-icon').innerHTML = dark ? NP_ICON_MOON : NP_ICON_SUN;
+    document.getElementById('np-theme-label').textContent = dark ? 'Dark theme' : 'Light theme';
+  };
+  document.getElementById('np-theme').onclick = () => {
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    if (dark) document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', 'dark');
+    localStorage.setItem('np-theme', dark ? 'light' : 'dark');
+    sync();
+  };
+  sync();
+
+  npSource().then(src => {
+    if (src !== 'sample') return;
+    const b = document.createElement('div');
+    b.className = 'sample-banner animate-1';
+    b.textContent = 'Sample data. Live data connects on the company side.';
+    document.querySelector('.content').prepend(b);
+  });
+}
+
+// Page header: eyebrow (context · date), serif title, short line, and a slot for page toggles.
+// Renders into the shell's header and returns '' (pages still assign it to #head).
+function npHead({ title, desc, eyebrow, toggles } = {}) {
+  const el = document.getElementById('np-pagehead'); if (!el) return '';
+  const mod = NP_MODULES.find(m => document.body.classList.contains('mod-' + m.id));
+  const ctx = eyebrow !== undefined ? eyebrow : (mod && mod.ctx) || 'All facilities';
+  const date = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  document.getElementById('np-ph-text').innerHTML = `
+    <div class="np-eyebrow">${ctx ? `<span>${npEsc(ctx)}</span><i>·</i>` : ''}${npEsc(date)}</div>
+    <h1>${npEsc(title)}</h1>${desc ? `<p>${npEsc(desc)}</p>` : ''}`;
+  el.hidden = false;
+  (toggles || []).forEach(npHeaderToggle);
+  return '';
+}
+
+// Segmented toggle in the page header. Call again with the same id to redraw; { id, remove: true } removes it.
+// npHeaderToggle({ id, label, options: ['A', 'B'] | [{ value, label }], value, store: 'localStorage-key', note, onChange })
+function npHeaderToggle(t) {
+  const host = document.getElementById('np-ph-tools'); if (!host || !t || !t.id) return null;
+  let el = host.querySelector(`[data-tg="${t.id}"]`);
+  if (t.remove) { if (el) el.remove(); return null; }
+  const opts = (t.options || []).map(o => typeof o === 'string' ? { value: o, label: o } : o);
+  if (!opts.length) return null;
+  let value = t.value;
+  if (t.store) { try { const s = localStorage.getItem(t.store); if (s != null) value = s; } catch {} }
+  if (!opts.some(o => o.value === value)) value = opts[0].value;
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'np-tg'; el.dataset.tg = t.id;
+    host.appendChild(el);
+    document.getElementById('np-pagehead').hidden = false;
+  }
+  const draw = () => {
+    el.innerHTML = (t.note ? `<span class="np-tg-note">${npEsc(t.note)}</span>` : '') +
+      `<div class="np-seg" role="group" aria-label="${npEsc(t.label || t.id)}">${opts.map(o =>
+        `<button type="button" data-v="${npEsc(o.value)}" class="${o.value === value ? 'on' : ''}" aria-pressed="${o.value === value}">${npEsc(o.label)}</button>`).join('')}</div>`;
+    el.querySelectorAll('button[data-v]').forEach(b => b.onclick = () => {
+      if (b.dataset.v === value) return;
+      value = b.dataset.v;
+      if (t.store) { try { localStorage.setItem(t.store, value); } catch {} }
+      draw();
+      if (t.onChange) t.onChange(value);
+      const nb = el.querySelector(`button[data-v="${CSS.escape(value)}"]`); if (nb) nb.focus();
+    });
+  };
+  draw();
+  return { get value() { return value; } };
+}
+const npSection = t => `<div class="v2-section animate-3"><span>${npEsc(t)}</span><i></i></div>`;
+
+// Sortable, searchable table. columns: [{key, label, render?}]
+function npTable(el, rows, columns, { search = true } = {}) {
+  let sortKey = null, asc = true, q = '';
+  el.classList.add('animate-2');
+  el.innerHTML = (search ? `<div class="toolbar"><input type="search" placeholder="Search…"></div>` : '') +
+    `<div class="table-wrap"><table><thead><tr>${columns.map(c =>
+      `<th data-k="${c.key}">${npEsc(c.label)}</th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
+  const tbody = el.querySelector('tbody');
+  const draw = () => {
+    let r = rows.filter(row => !q || JSON.stringify(row).toLowerCase().includes(q));
+    if (sortKey) r = [...r].sort((a, b) =>
+      String(a[sortKey] ?? '').localeCompare(String(b[sortKey] ?? ''), undefined, { numeric: true }) * (asc ? 1 : -1));
+    tbody.innerHTML = r.length ? r.map(row => `<tr>${columns.map((c, i) =>
+      `<td class="${i === 0 ? 'first' : ''}">${c.render ? c.render(row) : npEsc(row[c.key])}</td>`).join('')}</tr>`).join('')
+      : `<tr><td class="empty" colspan="${columns.length}">Nothing here.</td></tr>`;
+  };
+  el.querySelectorAll('th').forEach(th => th.onclick = () => {
+    asc = sortKey === th.dataset.k ? !asc : true; sortKey = th.dataset.k; draw();
+  });
+  const input = el.querySelector('input');
+  if (input) input.oninput = e => { q = e.target.value.toLowerCase(); draw(); };
+  draw();
+}
+
+async function npFacilityName() {
+  const f = await npData('facilities');
+  const map = Object.fromEntries(f.map(x => [x.id, x.name]));
+  return id => map[id] || id || '—';
+}
+async function npStaffName() {
+  const s = await npData('it_staff');
+  const map = Object.fromEntries(s.map(x => [x.id, x.name]));
+  return id => map[id] || id || '—';
+}
+
+// Stable color per name, for avatars
+const NP_PALETTE = ['#3b82f6', '#8b5cf6', '#14b8a6', '#f97316', '#ec4899', '#10b981', '#eab308', '#06b6d4'];
+function npColor(name) {
+  let h = 0;
+  for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return NP_PALETTE[h % NP_PALETTE.length];
+}
+
+// Alerts: derived from the same data the pages use
+async function npLoadAlerts() {
+  try {
+    const [tix, sw, hw] = await Promise.all(['tickets', 'software', 'hardware'].map(npData));
+    const alerts = [];
+    const open = tix.filter(t => t.status === 'open').length;
+    if (open) alerts.push({ tone: 'amber', text: `${open} open tickets waiting`, href: '/facilities/' });
+    sw.filter(s => { if (!s.renewal) return false; const d = -npDaysAgo(s.renewal); return d >= 0 && d <= 45; })
+      .forEach(s => alerts.push({ tone: 'teal', text: `${s.name} renews in ${-npDaysAgo(s.renewal)} days`, href: '/software/' }));
+    const quiet = hw.filter(h => h.online === false || (h.last_seen && npDaysAgo(h.last_seen) >= 7)).length;
+    const base = alerts.slice();
+    await npUptimeLive(up => { alerts.length = 0; alerts.push(...base); npDrawAlerts(alerts, up, quiet); });
+  } catch {
+    document.getElementById('np-alert-list').innerHTML = '<div class="tb-empty">Couldn\'t load alerts.</div>';
+  }
+}
+function npDrawAlerts(alerts, up, quiet) {
+  {
+    const probs = (up.monitors || []).map(m => ({ m, p: npMonitorProblem(m) })).filter(x => x.p).sort((a, b) => a.p.rank - b.p.rank);
+    const href = m => '/ops/network/?f=' + encodeURIComponent(m.facility || 'g:' + m.group);
+    const loud = probs.filter(x => x.p.rank === 0 || x.p.rank === 2), rest = probs.filter(x => x.p.rank === 1 || x.p.rank === 3);
+    loud.reverse().forEach(({ m, p }) => alerts.unshift({ tone: p.tone, text: `${m.name}: ${p.text.toLowerCase()}`, href: href(m) }));
+    if (rest.length) alerts.splice(loud.length, 0, { tone: 'amber', text: `${rest.length} other device${rest.length === 1 ? '' : 's'} need a look`, href: '/ops/network/' });
+    if (quiet) alerts.push({ tone: 'red', text: `${quiet} devices haven't checked in for 7+ days`, href: '/hardware/' });
+    const count = document.getElementById('np-bell-count');
+    count.hidden = !alerts.length; count.textContent = alerts.length;
+    document.getElementById('np-alert-list').innerHTML = alerts.length
+      ? alerts.map(a => `<a class="tb-alert" href="${a.href}"><span class="tb-dot ${a.tone}"></span>${npEsc(a.text)}</a>`).join('')
+      : '<div class="tb-empty">All clear.</div>';
+  }
+}
+
+// Document viewer modal (PDFs open in place, download is a choice)
+function npViewDoc(url, title) {
+  let m = document.getElementById('np-doc');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'np-doc';
+    m.className = 'np-doc';
+    m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+    m.innerHTML = `<div class="np-doc-box">
+      <div class="np-doc-bar">
+        <div class="np-doc-title" id="np-doc-title"></div>
+        <div class="np-doc-actions">
+          <a class="pol-btn" id="np-doc-tab" target="_blank" rel="noopener">Open in new tab</a>
+          <a class="pol-btn primary" id="np-doc-dl" download>Download</a>
+          <button type="button" class="np-doc-x" id="np-doc-close" aria-label="Close">×</button>
+        </div>
+      </div>
+      <iframe id="np-doc-frame" title="Document"></iframe>
+    </div>`;
+    document.body.appendChild(m);
+    const close = () => { m.classList.remove('open'); document.getElementById('np-doc-frame').src = 'about:blank'; document.body.style.overflow = ''; };
+    m.addEventListener('click', e => { if (e.target === m) close(); });
+    document.getElementById('np-doc-close').onclick = close;
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && m.classList.contains('open')) close(); });
+  }
+  document.getElementById('np-doc-title').textContent = title || '';
+  document.getElementById('np-doc-tab').href = url;
+  const dl = document.getElementById('np-doc-dl');
+  dl.href = url; dl.setAttribute('download', url.split('/').pop());
+  document.getElementById('np-doc-frame').src = url + '#view=FitH';
+  document.body.style.overflow = 'hidden';
+  m.classList.add('open');
+  document.getElementById('np-doc-close').focus();
+}
+
+// ── Coverage: who covers a facility, current vs proposed ──
+// Drive legs in minutes. Priority: "typical" (someone's real experience), then TomTom historical traffic
+// (weekday 9am out, 5pm back), then a rush-hour estimate from no-traffic routing.
+function npDrive(drive, personId, facId) {
+  const t = drive && drive.typical && drive.typical[personId] && drive.typical[personId][facId];
+  if (t) return { out: t.out, back: t.back ?? t.out, source: 'typical', note: t.note };
+  const tt = drive && drive.traffic && drive.traffic[facId] && drive.traffic[facId][personId];
+  if (tt) return { out: tt.out, back: tt.back, miles: tt.mi, source: 'traffic' };
+  const r = drive && drive.routes && drive.routes[facId] && drive.routes[facId][personId];
+  if (r) {
+    // Rush-hour estimate, calibrated from Anthony's real commutes (~50 mi: x1.85 out at 9am, x2.3 back at 5pm).
+    // Shorter trips get proportionally less of the penalty.
+    const k = Math.min(1, (r.mi || 0) / 50);
+    return { out: r.min * (1 + 0.85 * k), back: r.min * (1 + 1.3 * k), miles: r.mi, freeFlow: r.min, source: 'estimated' };
+  }
+  return null;
+}
+const npDur = m => m == null ? '—' : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)}h${m % 60 ? ' ' + Math.round(m % 60) + 'm' : ''}`;
+function npMiles(a, b) {
+  const R = 3958.8, r = x => x * Math.PI / 180;
+  const dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+// Proposed: the nearest field tech by drive time (falls back to straight-line)
+function npNearestIT(f, staff, drive) {
+  const field = staff.filter(s => s.field !== false);
+  const ranked = field.map(s => {
+    const d = npDrive(drive, s.id, f.id);
+    return { person: s, drive: d, score: d ? d.out : (f.lat != null && s.lat != null ? npMiles(f, s) * 2 : Infinity) };
+  }).sort((a, b) => a.score - b.score);
+  return ranked[0] && ranked[0].score < Infinity ? ranked[0] : null;
+}
+// Current: the assigned person
+function npAssigned(f, staff, drive) {
+  const s = staff.find(x => x.id === f.assigned_it);
+  return s ? { person: s, drive: npDrive(drive, s.id, f.id) } : null;
+}
+function npCoverMode() { return localStorage.getItem('np-cover') === 'proposed' ? 'proposed' : 'current'; }
+// Current / Proposed coverage lives in the page header. el is cleared if given (older callers).
+function npCoverToggle(el, onChange) {
+  if (el) el.innerHTML = '';
+  return npHeaderToggle({ id: 'cover', label: 'Coverage view', store: 'np-cover', value: 'current',
+    options: [{ value: 'current', label: 'Current' }, { value: 'proposed', label: 'Proposed' }], onChange });
+}
+const npCover = (f, staff, drive, mode) => (mode || npCoverMode()) === 'proposed' ? npNearestIT(f, staff, drive) : npAssigned(f, staff, drive);
+// Rough on purpose: round to 5 min under an hour, 15 min above.
+const npRough = m => m == null ? null : m < 60 ? Math.max(5, Math.round(m / 5) * 5) : Math.round(m / 15) * 15;
+// One rough figure: the average of the trip there and back.
+const npLegs = d => !d ? '' : `~${npDur(npRough((d.out + d.back) / 2))} each way`;
+
+const npPersonColor = p => (p && p.color) || npColor(p ? p.name : "");
+
+// ── Rounds: fixed schedule, overdue floats up ──
+const NP_DAY = 86400000;
+const npISO = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const npParse = iso => new Date(iso + 'T00:00:00');
+const NP_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function npRoundsPlan(facs, data, today = new Date()) {
+  const t0 = npParse(npISO(today));
+  const list = facs.filter(f => !f.service_center).slice().sort((a, b) => a.name.localeCompare(b.name));
+  return list.map((f, i) => {
+    const sched = (data.schedule && data.schedule[f.id]) || { every: 14, weekday: [2, 3, 4][i % 3] };
+    const entries = (data.log || []).filter(e => e.facility === f.id).sort((a, b) => b.date.localeCompare(a.date));
+    const last = entries[0] || null;
+    // Next due: the scheduled weekday on/after (last check-in + cadence). Never checked: its next scheduled weekday.
+    let next = last ? new Date(npParse(last.date).getTime() + sched.every * NP_DAY) : t0;
+    while (next.getDay() !== sched.weekday) next = new Date(next.getTime() + NP_DAY);
+    // A reschedule made since the last check-in moves the due date
+    const rs = (data.reschedules || []).filter(x => x.facility === f.id && (!last || x.at.slice(0, 10) >= last.date)).sort((a, b) => b.at.localeCompare(a.at))[0];
+    if (rs && npParse(rs.to) > next) next = npParse(rs.to);
+    const overdue = Math.round((t0 - next) / NP_DAY);          // 0 = today, > 0 = days late
+    const since = last ? Math.round((t0 - npParse(last.date)) / NP_DAY) : null;
+    const due = overdue >= 0;
+    const reason = overdue > 0 ? `${overdue} day${overdue === 1 ? '' : 's'} overdue` : !last ? 'First check-in' : 'Scheduled today';
+    // most overdue first, then first-ever check-ins, then scheduled today
+    const score = Math.max(overdue, 0) * 10 + (!last ? 5 : 0);
+    return { f, sched, last, entries, next: npISO(next), overdue, since, due, reason: rs && npParse(rs.to) >= t0 && overdue === 0 ? 'Rescheduled to today' : reason, score, rescheduled: rs || null };
+  }).sort((a, b) => b.score - a.score || a.next.localeCompare(b.next));
+}
+
+// ── Uptime (Uptime Kuma via the server) ──
+let _npUptimeP = null;
+const npIsGroup = m => m.type ? m.type === 'group' : String(m.name).trim() === String(m.group).trim();
+// Kuma group monitors (named after their group) are a facility's rollup, not a device: keep them apart
+const _npUpShape = d => ({ ...d, groups: (d.monitors || []).filter(npIsGroup), monitors: (d.monitors || []).filter(m => !npIsGroup(m)) });
+const NP_UP_KEY = 'np-uptime-v1';
+// One fetch per page, shared by the strip, the bell and the page. The last good answer is kept
+// in this browser so the next page can draw at once; its `checked` time always travels with it.
+function npUptime() {
+  return _npUptimeP || (_npUptimeP = fetch('/api/uptime', { cache: 'no-store' }).then(r => r.json())
+    .then(d => { if (d.mode === 'live') { try { localStorage.setItem(NP_UP_KEY, JSON.stringify(d)); } catch {} } return _npUpShape(d); })
+    .catch(() => ({ mode: 'off', monitors: [], groups: [] })));
+}
+function npUptimeCached() {
+  try { const d = JSON.parse(localStorage.getItem(NP_UP_KEY) || 'null'); return d && d.mode === 'live' ? { ..._npUpShape(d), fromCache: true } : null; } catch { return null; }
+}
+// Draw now from the saved copy (if any), then again when fresh data differs
+function npUptimeLive(cb) {
+  const c = npUptimeCached(); if (c) cb(c);
+  return npUptime().then(d => { if (!c || d.mode !== c.mode || d.checked !== c.checked || d.refreshError) cb(d); return d; });
+}
+// Facility status from its monitors: down > pending > up; null when nothing is monitored
+function npFacilityStatus(up, facId) {
+  const ms = (up.monitors || []).filter(m => m.facility === String(facId));
+  if (!ms.length) return null;
+  const down = ms.filter(m => m.status === 'down'), pend = ms.filter(m => m.status === 'pending');
+  // Red only when something mission critical is down; a camera or printer alone is yellow
+  return { state: down.some(npIsCritical) ? 'down' : down.length ? 'warn' : pend.length ? 'pending' : 'up', monitors: ms, down };
+}
+// Group a facility's monitors by device kind, from the monitor name
+const NP_KINDS = ['Internet', 'Gateways', 'Switches', 'Access points', 'Cameras', 'Printers', 'Other'];
+const NP_CRITICAL = ['Internet', 'Gateways', 'Switches', 'Access points'];   // mission critical: these turn a facility red
+const npIsCritical = m => NP_CRITICAL.includes(npMonitorKind(m));
+function npMonitorKind(m) {
+  const n = m.name;
+  return /camera/i.test(n) ? 'Cameras' : /\bAP\b|^AP|AP-|UniFi AP/i.test(n) ? 'Access points' : /switch|SW[-_]|_SW|USW/i.test(n) ? 'Switches'
+    : /\bGW\b|gateway|router|RTR|UniFi OS/i.test(n) ? 'Gateways' : /printer|PRN/i.test(n) ? 'Printers'
+    : /internet|\bISP\b|\bWAN\b|circuit/i.test(n) ? 'Internet' : 'Other';
+}
+function npMonitorKinds(ms) {
+  const out = {};
+  ms.forEach(m => { const k = npMonitorKind(m); (out[k] = out[k] || []).push(m); });
+  return NP_KINDS.filter(k => out[k]).map(k => ({ kind: k, monitors: out[k], bad: out[k].filter(m => m.status !== 'up') }));
+}
+// Why a device needs a look, or null. Down now beats dropping a lot beats a weak week.
+function npMonitorProblem(m) {
+  if (m.status === 'down') return { rank: NP_CRITICAL.includes(npMonitorKind(m)) ? 0 : 1, tone: 'red', text: `Down ${npSinceTxt(m.since)}` };
+  if (m.drops7 >= 3) return { rank: 2, tone: 'amber', text: `Dropped ${m.drops7} times this week` };
+  if (m.up7 != null && m.up7 < 0.99) return { rank: 3, tone: 'amber', text: `Up ${npPct(m.up7)} this week` };
+  if (m.status === 'pending') return { rank: 4, tone: 'amber', text: 'Not answering, retrying' };
+  return null;
+}
+const npPct = x => (x * 100 >= 99.95 ? '100' : (Math.floor(x * 1000) / 10).toFixed(1)) + '%';
+const npUpFor = m => m.status === 'down' ? `Down ${npSinceTxt(m.since)}` : m.status === 'up' ? `Up ${npSinceTxt(m.since)}${m.sinceKnown ? '' : '+'}` : m.status === 'maintenance' ? 'Maintenance' : 'Retrying';
+// ── Drawn in whole screen pixels ──
+// CSS lays small boxes out on 1/64-px steps, so at 125% or 150% scaling a row of 7px dots
+// drifts and some gaps come out a pixel wider. These are SVGs whose shapes sit on exact
+// device pixels instead, so every gap is identical at any scaling or zoom.
+const npDPR = () => window.devicePixelRatio || 1;
+// Recent checks, oldest first: 1 up, 0 down, 2 pending, 3 maintenance, gray = no data yet
+function npBeats(b, { w = 3, gap = 1, h = 14 } = {}) {
+  const r = npDPR(), bw = Math.max(1, Math.round(w * r)), g = Math.max(1, Math.round(gap * r)), bh = Math.round(h * r), s = String(b || '').padStart(40, ' ');
+  const W = 40 * (bw + g) - g, rx = bw > 3 ? 1 : 0.5;
+  return `<svg class="nw-beats" aria-hidden="true" width="${W / r}" height="${bh / r}" viewBox="0 0 ${W} ${bh}">${[...s].map((c, i) =>
+    `<rect class="b${c === ' ' ? 'x' : c}" x="${i * (bw + g)}" width="${bw}" height="${bh}" rx="${rx}"/>`).join('')}</svg>`;
+}
+// Host map: one square per device, grouped by kind. Returns a placeholder that is drawn to the
+// width it lands in, and redrawn when that width or the scaling changes.
+const _npHosts = new Map(); let _npHostSeq = 0;
+function npHostMap(ms, { size = 7, gap = 2, kgap = 7, hit = null, ids = false } = {}) {
+  const k = 'h' + (++_npHostSeq);
+  _npHosts.set(k, { groups: npMonitorKinds(ms), size, gap, kgap, hit, ids });
+  return `<span class="np-hosts" data-h="${k}"></span>`;
+}
+const npDotGrid = ms => npHostMap(ms);
+function npPaintHost(el) {
+  const h = _npHosts.get(el.dataset.h); if (!h) return;
+  const r = npDPR(), W = Math.floor(el.clientWidth * r); if (W <= 0) return;
+  if (el._w === W && el._r === r && el.firstChild) return;
+  el._w = W; el._r = r;
+  const d = Math.max(2, Math.round(h.size * r)), g = Math.max(1, Math.round(h.gap * r)), kg = Math.max(g, Math.round(h.kgap * r)), p = d + g, rx = Math.round(d / 5);
+  let x = 0, y = 0, out = '';
+  h.groups.forEach(grp => {
+    if (x > 0 && x + grp.monitors.length * p - g > W) { x = 0; y += p; }   // a group starts a new line if it can't fit
+    grp.monitors.forEach(m => {
+      if (x > 0 && x + d > W) { x = 0; y += p; }
+      out += `<rect class="np-c ${m.status}${h.hit && h.hit(m) ? ' hit' : ''}"${h.ids ? ` id="d${m.id}"` : ''} data-id="${m.id}" data-k="${grp.kind}" x="${x}" y="${y}" width="${d}" height="${d}" rx="${rx}"><title>${npEsc(m.name + ' · ' + npUpFor(m))}</title></rect>`;
+      x += p;
+    });
+    x += kg - g;
+  });
+  const H = y + d;
+  el.innerHTML = `<svg width="${W / r}" height="${H / r}" viewBox="0 0 ${W} ${H}">${out}</svg>`;
+}
+function npPaintHosts(root = document) { root.querySelectorAll('.np-hosts').forEach(npPaintHost); }
+(function () {
+  let q = 0; const later = () => { if (!q) q = requestAnimationFrame(() => { q = 0; npPaintHosts(); }); };
+  new MutationObserver(ms => { if (ms.some(m => [...m.addedNodes].some(n => n.nodeType === 1 && (n.matches('.np-hosts') || n.querySelector('.np-hosts'))))) later(); })
+    .observe(document.documentElement, { childList: true, subtree: true });
+  if (window.ResizeObserver) new ResizeObserver(later).observe(document.documentElement);
+  addEventListener('resize', later);
+})();
+const npSinceTxt = iso => { if (!iso) return ''; const m = Math.max(1, Math.round((Date.now() - (typeof iso === 'number' ? iso : new Date(iso.replace(' ', 'T') + (/[zZ+]/.test(iso) ? '' : 'Z')))) / 60000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
+const npStatusDot = st => !st ? '<span class="st-dot none" title="Not monitored"></span>'
+  : `<span class="st-dot ${st.state}" title="${st.state === 'down' || st.state === 'warn' ? npEsc((st.down || []).map(m => m.name).join(', ')) : st.state}"></span>`;
+
+// (310) 828-5596 from any 10-digit US number; leaves anything else as-is
+const npPhone = v => { const d = String(v || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : String(v || ''); };
+
+// ── Tooltips: <span ... data-tip="text"> shows on hover/focus. npInfo() adds a small ⓘ.
+const npTipAttr = t => ` data-tip="${npEsc(t)}" tabindex="0"`;
+const npInfo = t => `<span class="np-info"${npTipAttr(t)} aria-label="${npEsc(t)}">i</span>`;
+
+// ── Small edit stores (owner/backup overrides) ──
+async function npStoreGet(name) { try { const r = await fetch(`/api/store/${name}`); return r.ok ? await r.json() : {}; } catch { return {}; } }
+async function npStorePut(name, obj) { try { const r = await fetch(`/api/store/${name}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) }); return r.ok; } catch { return false; } }
+
+// Renewal status from the date, not a typed label
+function npRenewalStatus(r) {
+  if (!r.renewal) return null;
+  const d = -npDaysAgo(r.renewal);
+  return d < 0 ? { k: 'past', t: 'Renewal date passed, confirm' } : d <= 60 ? { k: 'soon', t: `Renews in ${d}d` } : { k: 'ok', t: 'Active' };
+}
+
+// ── Floating tooltips (escape tables and scroll boxes) ──
+(function () {
+  let tip;
+  const show = el => {
+    const text = el.getAttribute('data-tip'); if (!text) return;
+    tip = tip || Object.assign(document.createElement('div'), { className: 'np-tip', role: 'tooltip' });
+    tip.textContent = text; document.body.appendChild(tip);
+    const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
+    let left = r.left + r.width / 2 - t.width / 2, top = r.top - t.height - 8;
+    left = Math.max(8, Math.min(left, innerWidth - t.width - 8));
+    if (top < 8) top = r.bottom + 8;
+    tip.style.left = left + 'px'; tip.style.top = top + 'px'; tip.classList.add('on');
+  };
+  const hide = () => tip && tip.classList.remove('on');
+  document.addEventListener('mouseover', e => { const el = e.target.closest('[data-tip]'); if (el) show(el); });
+  document.addEventListener('mouseout', e => { if (e.target.closest('[data-tip]')) hide(); });
+  document.addEventListener('focusin', e => { const el = e.target.closest('[data-tip]'); if (el) show(el); });
+  document.addEventListener('focusout', hide);
+  addEventListener('scroll', hide, true);
+})();
+
+// ── Loading bar: shows while any data request is in flight ──
+(function () {
+  const orig = window.fetch; let n = 0, bar, t;
+  const set = () => {
+    bar = bar || Object.assign(document.createElement('div'), { className: 'np-load' });
+    if (!bar.isConnected && document.body) document.body.appendChild(bar);
+    clearTimeout(t);
+    if (n > 0) bar.classList.add('on'); else t = setTimeout(() => bar.classList.remove('on'), 150);
+  };
+  window.fetch = (...a) => { n++; set(); return orig(...a).finally(() => { n--; set(); }); };
+})();
+
+// Quiet basemap: Esri's gray canvas, light or dark to match the theme
+const npTilesAttr = 'Esri, HERE, Garmin, © OpenStreetMap contributors';
+const npTiles = () => document.documentElement.getAttribute('data-theme') === 'dark'
+  ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+  : 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+// City and road labels on top of the base, so the map has places in it
+const npTileLabels = () => document.documentElement.getAttribute('data-theme') === 'dark'
+  ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
+  : 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}';
+function npAddTiles(map) {
+  const base = L.tileLayer(npTiles(), { maxZoom: 16, attribution: npTilesAttr, className: 'np-base' }).addTo(map);
+  const labels = L.tileLayer(npTileLabels(), { maxZoom: 16, className: 'np-labels', pane: 'shadowPane' }).addTo(map);
+  // Follow the theme toggle without a reload
+  new MutationObserver(() => { base.setUrl(npTiles()); labels.setUrl(npTileLabels()); })
+    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+}
+
+// ── Team: who's on deck. Removed people own nothing (their areas read as unassigned).
+let _npTeamP = null;
+function npTeam() { return _npTeamP || (_npTeamP = npStoreGet('team')); }
+async function npRemovedSet() { const t = await npTeam(); return new Set(Object.entries(t).filter(([, v]) => v.status === 'removed').map(([k]) => k.toLowerCase())); }
+const npIsRemoved = (removed, name) => { if (!name) return false; const n = String(name).toLowerCase(); return removed.has(n) || [...removed].some(r => r.split(' ')[0] === n || n.split(' ')[0] === r); };
+
+// ── Breadcrumbs: npCrumbs([{ label, href }, { label }]) ──
+function npCrumbs(items) {
+  const el = document.getElementById('np-crumbs'); if (!el) return;
+  el.innerHTML = items.map((c, i) => `<span class="np-crumb-sep">/</span>${c.href && i < items.length - 1 ? `<a href="${c.href}">${npEsc(c.label)}</a>` : `<span aria-current="page">${npEsc(c.label)}</span>`}`).join('');
+}
+
+// ── Fire mode: persists across pages until you end it ──
+const npFireGet = () => { try { return JSON.parse(localStorage.getItem('np-fire') || 'null'); } catch { return null; } };
+const npFireSet = f => f ? localStorage.setItem('np-fire', JSON.stringify(f)) : localStorage.removeItem('np-fire');
+function npFireBanner() {
+  const f = npFireGet(); const old = document.getElementById('np-fire'); if (old) old.remove();
+  if (!f) { document.body.classList.remove('fire-on'); return; }
+  document.body.classList.add('fire-on');
+  const here = location.pathname.startsWith('/facilities/facility') && new URLSearchParams(location.search).get('id') === f.id;
+  const b = document.createElement('div');
+  b.id = 'np-fire'; b.className = 'np-fire';
+  b.setAttribute('role', 'status');
+  b.innerHTML = `<span>🔥 Fire at <b>${npEsc(f.name)}</b>${f.since ? ` · since ${npEsc(new Date(f.since).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}` : ''}</span>
+    <span class="np-fire-act">${here ? '' : `<a href="/facilities/facility.html?id=${encodeURIComponent(f.id)}&fire=1">Open fire kit</a>`}<button type="button" id="np-fire-end">End fire</button></span>`;
+  (document.querySelector('.topbar') || document.querySelector('.content')).prepend(b);
+  b.querySelector('#np-fire-end').onclick = () => { npFireSet(null); location.href = here ? location.pathname + '?id=' + encodeURIComponent(f.id) : location.href; };
+}
+
+// Leaflet maps inside animated layouts: re-measure once the page settles
+function npMapSettle(map) {
+  [0, 150, 450, 900].forEach(ms => setTimeout(() => map.invalidateSize(), ms));
+  addEventListener('resize', () => map.invalidateSize());
+}
+
+// Reschedules allowed per calendar month
+const NP_RESCHED_LIMIT = 3;
+const npReschedThisMonth = (data, by) => { const m = npISO(new Date()).slice(0, 7); return (data.reschedules || []).filter(r => (r.at || '').slice(0, 7) === m && (!by || r.by === by)).length; };
+
+// ── Plain-language day: Today, Tomorrow, Thursday, next Tuesday, Dec 22 ──
+function npWhen(iso) {
+  const d = npParse(iso), t0 = npParse(npISO(new Date())), n = Math.round((d - t0) / NP_DAY);
+  const wd = d.toLocaleDateString('en-US', { weekday: 'long' });
+  if (n === 0) return 'Today';
+  if (n === 1) return 'Tomorrow';
+  if (n === -1) return 'Yesterday';
+  if (n > 1 && n < 7) return wd;
+  if (n >= 7 && n < 14) return 'Next ' + wd;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+const npWhenTip = iso => npTipAttr(npParse(iso).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }));
+
+// ── Verified contact: check mark, hover says source + date ──
+function npVerified(c) {
+  if (!c || !c.verified) return '';
+  const d = npParse(c.verified).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return ` <span class="np-ok"${npTipAttr(`Verified from ${c.source || 'UKG'} · updated ${d}`)} aria-label="Verified from ${c.source || 'UKG'}"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="M4.6 8.3l2.2 2.2 4.6-4.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+}
+// ── Directions by street address (coordinates can be approximate) ──
+const npDirections = f => 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent([f.address, f.city, f.state || 'CA'].filter(Boolean).join(', '));

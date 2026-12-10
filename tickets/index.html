@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Submit a Ticket · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <form class="stack animate-2" id="f">
+        <label>Facility <select name="facility" id="fac" required></select></label>
+        <div>
+          <div class="note" style="margin-bottom:8px;font-weight:500;color:var(--text-secondary)">What do you need help with?</div>
+          <div class="cat-grid" id="cats"></div>
+        </div>
+        <label>What's going on? <textarea name="body" required placeholder="Tell us what happened and where."></textarea></label>
+        <label>Your name <input name="name" required></label>
+        <label>Your email <input name="email" type="email" required></label>
+        <button class="btn" type="submit">Send it →</button>
+        <p class="note" id="msg"></p>
+      </form>
+      <div id="s1"></div><div id="recent"></div>
+
+    </div>
+  </div>
+</div>
+<script src="/assets/tickets.js"></script>
+<script>
+npShell('tickets');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Submit a Ticket', desc: "Tell us what's wrong. We'll take it from there." });
+const CATS = [['🖨️','Printer'],['💻','Computer'],['📞','Phone'],['🌐','Network'],['🔑','Access'],['🧩','Software'],['💬','Something else']];
+document.getElementById('cats').innerHTML = CATS.map(([e, c], i) =>
+  `<label><input type="radio" name="category" value="${c}" ${i === 0 ? 'checked' : ''}><span class="ico">${e}</span>${c}</label>`).join('');
+(async () => {
+  const [fac, tix] = await Promise.all([npData('facilities'), npData('tickets')]);
+  const fname = await npFacilityName();
+  document.getElementById('fac').innerHTML = fac.map(f => `<option value="${f.id}">${npEsc(f.name)}</option>`).join('');
+  const mode = await npTicketMode();
+  document.getElementById('s1').innerHTML = npSection('Recent tickets') +
+    `<p class="note" style="margin:-6px 0 12px">FreeScout: <b>${mode === 'live' ? 'connected' : mode === 'mock' ? 'mock mode (tickets stay local)' : 'server not running'}</b></p>`;
+  const drawRecent = async () => {
+    let rows = tix;
+    try {
+      const r = await (await fetch('/api/tickets')).json();
+      rows = r.mode === 'live' ? r.tickets : [...(r.tickets || []), ...tix];
+    } catch { /* server offline: sample only */ }
+    npTable(document.getElementById('recent'), rows.slice(0, 12), [
+      { key: 'id', label: 'Ticket' }, { key: 'subject', label: 'Subject' },
+      { key: 'facility_id', label: 'Facility', render: r => npEsc(fname(r.facility_id)) },
+      { key: 'status', label: 'Status', render: r => `<span class="pill ${r.status}">${r.status}</span>` },
+      { key: 'opened', label: 'Opened', render: r => npAgo(r.opened) },
+    ], { search: false });
+  };
+  drawRecent();
+  document.getElementById('f').onsubmit = async e => {
+    e.preventDefault();
+    const msg = document.getElementById('msg');
+    const btn = e.target.querySelector('button');
+    btn.disabled = true; msg.textContent = 'Sending…';
+    const data = Object.fromEntries(new FormData(e.target));
+    const result = await npSubmitTicket(data);
+    btn.disabled = false;
+    msg.textContent = result.ok
+      ? `Sent. Ticket ${result.number}${result.mode === 'mock' ? ' (mock, not in FreeScout)' : ''}.`
+      : result.message;
+    if (result.ok) { e.target.reset(); drawRecent(); }
+  };
+})();
+
+</script>
+</body>
+</html>

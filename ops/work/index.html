@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Type of work · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="v2-grid animate-2" id="cards" style="margin-bottom:22px"></div>
+      <div class="ops-top animate-3">
+        <section class="v2-card ops-card"><div class="ops-h"><h2>What counts</h2></div><p class="wk-what" id="what"></p>
+          <div class="ops-h" style="margin-top:20px"><h2>Examples</h2></div><ul class="wk-ex" id="ex"></ul></section>
+        <section class="v2-card ops-card"><div class="ops-h"><h2>The work</h2><span class="pill pending">Coming soon</span></div>
+          <p class="wk-what">This list fills itself once projects and FreeScout ticket categories connect. Every item lands in one of the four types.</p>
+          <p class="note" id="src" style="margin-top:12px"></p></section>
+      </div>
+      <div class="wk-others animate-4" id="others"></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('ops');
+
+(async () => {
+  const d = await npData('it_ops');
+  const id = new URLSearchParams(location.search).get('type');
+  const w = d.work.find(x => x.id === id) || d.work[0];
+  document.title = w.label + ' · Northpoint';
+  npCrumbs([{ label: 'IT Operations', href: '/ops/' }, { label: w.label }]);
+  document.getElementById('head').innerHTML = npHead({ title: w.label, desc: w.desc });
+  const card = (h, big, sub = '') => `<div class="v2-card accent"><h3>${h}</h3><div class="big">${big}</div><div class="sub">${sub}</div></div>`;
+  document.getElementById('cards').innerHTML = card('Share of the work', w.pct + '%', 'estimate') + card('Items', '—', 'connects with projects and tickets') + card('Trend', '—', 'needs a few months of data');
+  document.getElementById('what').textContent = w.what || '';
+  document.getElementById('ex').innerHTML = (w.examples || []).map(e => `<li>${npEsc(e)}</li>`).join('');
+  document.getElementById('src').textContent = 'Source: ' + (w.source || '');
+  document.getElementById('others').innerHTML = d.work.filter(x => x.id !== w.id).map(x => `<a href="?type=${x.id}" class="wk-o"><span style="background:var(--wk-${String(x.id).replace(/[^a-z0-9-]/gi, '')}, ${x.c})"></span>${npEsc(x.label)} · ${x.pct}%</a>`).join('');
+})();
+
+</script>
+</body>
+</html>

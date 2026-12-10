@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Facility · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <section class="fh-banner animate-1" id="banner">
+        <div class="fh-photo" id="photo"></div>
+        <div class="fh-shade"></div>
+        <div class="fh-id">
+          <div class="fh-logo" id="logo" hidden></div>
+          <div><div class="fh-eyebrow" id="eyebrow">Facility</div><h1 class="fh-name" id="fname">Facility</h1><div class="fh-sub" id="fsub"></div></div>
+        </div>
+        <button type="button" class="fh-fire" id="fire" aria-pressed="false">🔥 Fire mode</button>
+      </section>
+
+      <div id="normal">
+        <nav class="fh-tabs animate-2" role="tablist" id="tabs"></nav>
+        <div id="tab-overview" class="fh-pane">
+          <div class="v2-grid">
+            <div class="v2-card accent"><h3>IT coverage</h3><div class="big" id="it" style="font-size:22px">—</div><div class="sub" id="itsub"></div></div>
+            <div class="v2-card accent tk-card"><h3>Open tickets</h3><div class="big" id="opencount">—</div><div class="sub">across all categories</div></div>
+            <div class="v2-card accent"><h3>Last check-in</h3><div class="big" id="visit">—</div><div class="sub" id="visitago"></div></div>
+          </div>
+          <div id="s-lead"></div><div class="v2-card"><dl class="kv" id="leaders"></dl></div>
+          <div id="s-facts"></div><div class="v2-card"><dl class="kv" id="facts"></dl></div>
+          <div id="s-net"></div><div class="v2-card" id="net-card"><dl class="kv" id="net"></dl></div>
+        </div>
+        <div id="tab-work" class="fh-pane" hidden>
+          <div id="s-tix"></div><div id="tickets"></div>
+          <div id="s-proj"></div><p class="fh-empty">Projects connect next, from the project tables in v1.</p>
+          <div id="s-orders"></div><p class="fh-empty">Equipment orders connect next, from v1's procurement requests.</p>
+        </div>
+        <div id="tab-assets" class="fh-pane" hidden>
+          <div id="s-dev"></div><div id="assets"></div>
+          <div id="s-phones"></div><div class="v2-card"><dl class="kv" id="comms"></dl></div>
+        </div>
+        <div id="tab-contracts" class="fh-pane" hidden>
+          <div id="s-sw"></div><div id="software"></div>
+          <div id="s-vendors"></div><p class="fh-empty">ISP, circuit, and carrier contracts aren't recorded yet.</p>
+        </div>
+      </div>
+
+      <div id="firekit" class="fk" hidden></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('facilities');
+
+const TABS = [['overview', 'Overview'], ['work', 'Work'], ['assets', 'Assets'], ['contracts', 'Contracts & software']];
+(async () => {
+  const id = new URLSearchParams(location.search).get('id');
+  const [fac, tix, staff, hw, phones, sw, drive] = await Promise.all(['facilities','tickets','it_staff','hardware','phones','software','drive_times'].map(npData));
+  const f = fac.find(x => x.id === id);
+  if (!f) { document.getElementById('fname').textContent = 'Facility not found'; return; }
+  document.title = f.name + ' · Northpoint';
+  npCrumbs([{ label: 'Facilities', href: '/facilities/' }, { label: f.name }]);
+
+  // Banner
+  if (f.photo) document.getElementById('photo').style.backgroundImage = `url('${f.photo}')`;
+  else document.getElementById('banner').classList.add('no-photo');
+  if (f.logo) { const l = document.getElementById('logo'); l.hidden = false; l.innerHTML = `<img src="${f.logo}" alt="${npEsc(f.name)} logo">`; }
+  document.getElementById('eyebrow').textContent = [f.short_code ? '#' + f.id : '', f.region ? f.region[0].toUpperCase() + f.region.slice(1) : '', f.status === 'onboarding' ? 'Onboarding' : ''].filter(Boolean).join(' · ') || 'Facility';
+  document.getElementById('fname').textContent = f.name;
+  document.getElementById('fsub').textContent = [f.address, f.city].filter(Boolean).join(', ');
+  const up = await npUptime(), st = npFacilityStatus(up, id);
+  if (st) document.getElementById('eyebrow').insertAdjacentHTML('beforeend', ` · <span class="fh-st ${st.state}">${st.state === 'down' || st.state === 'warn' ? `${st.down.length} down` : st.state === 'pending' ? 'Checking' : 'All up'}</span>`);
+
+  const open = tix.filter(t => t.facility_id === id && t.status !== 'closed');
+  const devices = hw.filter(h => h.facility_id === id);
+  const quiet = devices.filter(h => h.online === false);
+  const p = phones.find(x => x.facility_id === id) || {};
+  const cur = npAssigned(f, staff, drive), near = npNearestIT(f, staff, drive);
+  const usedHere = sw.filter(x => x.used_at && (x.used_at === f.name || f.name.toLowerCase().includes(String(x.used_at).toLowerCase()) || /^all/i.test(x.used_at)));
+  const dash = v => v == null || v === '' ? '<span class="fh-missing">Not recorded</span>' : npEsc(v);
+
+  // Tabs
+  const tabs = document.getElementById('tabs');
+  const show = k => {
+    TABS.forEach(([t]) => { document.getElementById('tab-' + t).hidden = t !== k; });
+    tabs.querySelectorAll('button').forEach(b => { const on = b.dataset.t === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+    history.replaceState(null, '', `?id=${encodeURIComponent(id)}${k === 'overview' ? '' : '&tab=' + k}`);
+  };
+  const counts = { work: open.length, assets: devices.length, contracts: usedHere.length };
+  tabs.innerHTML = TABS.map(([k, l]) => `<button type="button" role="tab" data-t="${k}">${l}${counts[k] ? ` <span class="pol-count">${counts[k]}</span>` : ''}</button>`).join('');
+  tabs.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.t));
+
+  // Overview
+  const driveTxt = t => t && t.drive ? `${npLegs(t.drive).replace(' each way', '')}${t.drive.source === 'estimated' ? ' (estimate)' : t.drive.source === 'typical' ? ' (typical)' : ''}` : '—';
+  document.getElementById('it').textContent = cur ? cur.person.name : '—';
+  document.getElementById('itsub').innerHTML = `<div class="cov">` +
+    (cur ? `<div>Assigned tech · ${npEsc(cur.person.title || '')}</div><div class="cov-k">${npEsc(driveTxt(cur))} from ${npEsc(cur.person.base)}</div>` : `<div>No assigned tech</div>`) +
+    (near && (!cur || near.person.id !== cur.person.id) ? `<div class="cov-alt"><span class="cov-k">Shortest drive</span>${npEsc(near.person.name)}<br>${npEsc(driveTxt(near))} from ${npEsc(near.person.base)}</div>` : '') + `</div>`;
+  document.getElementById('opencount').textContent = open.length;
+  let rounds = { schedule: {}, log: [] };
+  try { const r = await fetch('/api/rounds'); if (r.ok) rounds = await r.json(); } catch {}
+  const rp = npRoundsPlan(fac, rounds).find(x => x.f.id === id);
+  if (rp) {
+    document.getElementById('visit').textContent = rp.last ? npParse(rp.last.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—';
+    document.getElementById('visitago').innerHTML = (rp.last ? `${npEsc(rp.last.kind)} · ${npAgo(rp.last.date)}` : 'None yet') +
+      `<br>Next: ${rp.due ? (rp.overdue > 0 ? 'overdue' : 'today') : npWhen(rp.next)} · <a href="/rounds/">Rounds →</a>`;
+  }
+  document.getElementById('s-lead').innerHTML = npSection('Leadership');
+  const mail = c => (c && c.phone && npPhone(c.phone) !== npPhone(f.phone) ? ` · <a href="tel:${npEsc(c.phone)}">${npEsc(npPhone(c.phone))}</a>` : '') + (c && c.email ? ` · <a href="mailto:${npEsc(c.email)}">${npEsc(c.email)}</a>` : '');
+  document.getElementById('leaders').innerHTML = `<dt>Administrator</dt><dd>${dash(f.administrator)}${npVerified(f.administrator_contact)}${mail(f.administrator_contact)}</dd><dt>Director of Nursing</dt><dd>${dash(f.don)}${npVerified(f.don_contact)}${mail(f.don_contact)}</dd>` +
+    `<dt>Maintenance</dt><dd>${dash(f.maintenance && f.maintenance.name)}${npVerified(f.maintenance)}${mail(f.maintenance)}</dd>` +
+    (f.directors || []).map(d => `<dt>${npEsc(d.role)}</dt><dd>${npEsc(d.name)}</dd>`).join('');
+  document.getElementById('s-facts').innerHTML = npSection('Facility');
+  document.getElementById('facts').innerHTML = `<dt>Main line</dt><dd>${f.phone ? `<a href="tel:${npEsc(f.phone)}">${npEsc(npPhone(f.phone))}</a>` : dash(null)}</dd><dt>Address</dt><dd>${dash([f.address, f.city, f.state].filter(Boolean).join(', '))}</dd>` +
+    `<dt>Employees</dt><dd>${dash(f.employees)}</dd><dt>Region</dt><dd>${dash(f.region && f.region[0].toUpperCase() + f.region.slice(1))}</dd>`;
+
+  // Network, from Uptime Kuma
+  const bad = m => `<span class="np-mon">${npStatusDot({ state: m.status === 'down' ? 'down' : 'pending' })} ${npEsc(m.name)}${m.since ? ` <span class="note">${npSinceTxt(m.since)}</span>` : ''}</span>`;
+  if (st) {
+    document.getElementById('s-net').innerHTML = npSection(`Network · ${st.monitors.length} monitors`);
+    document.getElementById('net').insertAdjacentHTML('beforebegin', `<div class="nw-fac">${npDotGrid(st.monitors)}<a href="/ops/network/?f=${encodeURIComponent(f.id)}">All devices →</a></div>`);
+    document.getElementById('net').innerHTML = npMonitorKinds(st.monitors).map(k =>
+      `<dt>${k.kind}</dt><dd>${k.bad.length ? `${k.monitors.length - k.bad.length} of ${k.monitors.length} up${k.bad.map(bad).join('')}` : `${k.monitors.length} · all up`}</dd>`).join('');
+  } else document.getElementById('net-card').hidden = true;
+
+  // Work
+  document.getElementById('s-tix').innerHTML = npSection(`Open tickets · ${open.length}`);
+  npTable(document.getElementById('tickets'), open, [
+    { key: 'id', label: 'Ticket' }, { key: 'subject', label: 'Subject' }, { key: 'requester', label: 'Requester' },
+    { key: 'status', label: 'Status', render: r => `<span class="pill ${r.status}">${r.status}</span>` },
+    { key: 'opened', label: 'Opened', render: r => npAgo(r.opened) },
+  ], { search: false });
+  document.getElementById('s-proj').innerHTML = npSection('Projects');
+  document.getElementById('s-orders').innerHTML = npSection('Equipment on order');
+
+  // Assets
+  document.getElementById('s-dev').innerHTML = npSection(`Devices · ${devices.length}`);
+  npTable(document.getElementById('assets'), devices, [
+    { key: 'online', label: '', render: r => npStatusDot(r.online === undefined ? null : { state: r.online ? 'up' : 'down' }) },
+    { key: 'asset', label: 'Device' }, { key: 'type', label: 'Type' }, { key: 'model', label: 'Model' }, { key: 'os', label: 'OS' },
+    { key: 'last_seen', label: 'Last seen', render: r => npAgo(r.last_seen) },
+  ], { search: devices.length > 12 });
+  document.getElementById('s-phones').innerHTML = npSection('Phones & printers');
+  document.getElementById('comms').innerHTML = `<dt>Main line</dt><dd>${dash(p.main || f.phone)}</dd><dt>Fax</dt><dd>${dash(p.fax)}</dd>` +
+    `<dt>Carrier</dt><dd>${dash(p.carrier)}</dd><dt>Printers</dt><dd>${dash(f.printers)}</dd>`;
+
+  // Contracts & software
+  document.getElementById('s-sw').innerHTML = npSection(`Software used here · ${usedHere.length}`);
+  npTable(document.getElementById('software'), usedHere, [
+    { key: 'name', label: 'Application' }, { key: 'owner', label: 'Owner' }, { key: 'vendor', label: 'Vendor' }, { key: 'status', label: 'Status' },
+  ], { search: false });
+  document.getElementById('s-vendors').innerHTML = npSection('Connectivity & contracts');
+
+  // Fire mode: everything needed in one screen
+  const kit = document.getElementById('firekit');
+  kit.innerHTML = `
+    <div class="fk-grid">
+      <div class="fk-card"><h3>Call</h3>
+        <div class="fk-line"><span>Facility</span><span>${f.phone ? `<a href="tel:${npEsc(f.phone)}">${npEsc(npPhone(f.phone))}</a>` : dash(null)}</span></div>
+        ${[['Administrator', f.administrator_contact || (f.administrator ? { name: f.administrator } : null)], ['DON', f.don_contact || (f.don ? { name: f.don } : null)], ['Maintenance', f.maintenance]].map(([l, c]) =>
+          `<div class="fk-line"><span>${l}</span><span>${c && c.name ? npEsc(c.name) + npVerified(c) : dash(null)}${c && c.phone && npPhone(c.phone) !== npPhone(f.phone) ? `<br><a href="tel:${npEsc(c.phone)}">${npEsc(npPhone(c.phone))}</a>` : ''}</span></div>`).join('')}
+      </div>
+      <div class="fk-card"><h3>Who can go</h3>
+        ${cur ? `<div class="fk-line"><span>Assigned</span><span>${npEsc(cur.person.name)}<br><small>${npEsc(npLegs(cur.drive))} from ${npEsc(cur.person.base)}</small></span></div>` : ''}
+        ${near && (!cur || near.person.id !== cur.person.id) ? `<div class="fk-line"><span>Shortest drive</span><span>${npEsc(near.person.name)}<br><small>${npEsc(npLegs(near.drive))} from ${npEsc(near.person.base)}</small></span></div>` : ''}
+        <div class="fk-line"><span>Service center</span>Francis Ferma</div></div>
+      <div class="fk-card"><h3>Network</h3>
+        <div class="fk-line"><span>ISP</span>${dash(f.isp)}</div>
+        <div class="fk-line"><span>Circuit ID</span>${dash(f.circuit)}</div>
+        ${st ? (() => {
+          const line = m => `<div class="fk-line"><span>${npStatusDot({ state: m.status === 'up' ? 'up' : m.status === 'down' ? 'down' : 'pending' })} ${npEsc(m.status)}</span>${npEsc(m.name)}${m.status !== 'up' && m.since ? ` · for ${npSinceTxt(m.since)}` : ''}</div>`;
+          const bad = st.monitors.filter(m => m.status !== 'up'), kinds = npMonitorKinds(st.monitors);
+          return `<div class="fk-line"><span>Monitors</span>${st.monitors.length} · ${bad.length ? `${bad.length} not up` : 'all up'}</div>` + bad.map(line).join('')
+            + `<details class="fk-more"><summary>${kinds.map(k => `${k.kind} ${k.monitors.length}`).join(' · ')}</summary>${kinds.map(k => `<h4>${k.kind}</h4>` + k.monitors.map(line).join('')).join('')}</details>`;
+        })()
+          : `<div class="fk-line"><span>Status</span><span class="fh-missing">${up.mode === 'live' ? 'No monitors for this facility' : 'Uptime Kuma not connected'}</span></div>`}</div>
+      <div class="fk-card"><h3>Already open · ${open.length}</h3>
+        ${open.length ? open.slice(0, 6).map(t => `<div class="fk-line"><span>${npEsc(t.id)}</span>${npEsc(t.subject)} · ${npAgo(t.opened)}</div>`).join('') : '<div class="fk-line">Nothing open.</div>'}</div>
+      <div class="fk-card"><h3>Offline devices · ${quiet.length}</h3>
+        ${quiet.length ? quiet.slice(0, 6).map(h => `<div class="fk-line"><span>${npEsc(h.type)}</span>${npEsc(h.asset)} · last seen ${npAgo(h.last_seen)}</div>`).join('') : `<div class="fk-line">${devices.length ? 'All devices checking in.' : '<span class="fh-missing">Devices connect with NinjaOne</span>'}</div>`}</div>
+      <div class="fk-card"><h3>Address</h3>
+        <div class="fk-line">${dash([f.address, f.city].filter(Boolean).join(', '))}</div>
+        ${f.address ? `<div class="fk-line"><a href="${npDirections(f)}" target="_blank" rel="noopener">Directions →</a></div>` : ''}</div>
+    </div>`;
+  const fireBtn = document.getElementById('fire');
+  const setFire = on => {
+    document.getElementById('normal').hidden = on; kit.hidden = !on;
+    fireBtn.setAttribute('aria-pressed', on); fireBtn.classList.toggle('on', on);
+    fireBtn.textContent = on ? '✕ Exit fire mode' : '🔥 Fire mode';
+    document.body.classList.toggle('fire', on);
+  };
+  fireBtn.onclick = () => {
+    const on = fireBtn.getAttribute('aria-pressed') !== 'true';
+    npFireSet(on ? { id, name: f.name, since: new Date().toISOString() } : null);
+    setFire(on); npFireBanner();
+  };
+  const q = new URLSearchParams(location.search);
+  show(TABS.some(([k]) => k === q.get('tab')) ? q.get('tab') : 'overview');
+  const live = npFireGet();
+  if (q.get('fire') === '1' || (live && live.id === id)) setFire(true);
+})();
+
+</script>
+</body>
+</html>

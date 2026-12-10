@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Facility Map · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="cover-bar animate-2"><div class="legend" id="legend" style="margin:0"></div></div>
+      <div class="map-wrap animate-3"><div id="map"></div><aside class="map-list" id="maplist" aria-label="Facilities"></aside></div>
+
+    </div>
+  </div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+npShell('map');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Facility Map', desc: 'Where everything is.' });
+(async () => {
+  const [all, staff, drive] = await Promise.all([npData('facilities'), npData('it_staff'), npData('drive_times')]);
+  const sc = all.find(f => f.service_center);
+  const fac = all.filter(f => !f.service_center && f.lat != null && f.lng != null);
+  const map = L.map('map', { scrollWheelZoom: false });
+  npMapSettle(map);
+  npAddTiles(map);
+  const layer = L.layerGroup().addTo(map);
+  const pts = fac.map(f => [f.lat, f.lng]);
+  const scPt = sc && sc.lat != null ? [sc.lat, sc.lng] : ((await npSource()) === 'sample' ? [33.5953, -117.6595] : null);
+  if (scPt) pts.push(scPt);
+  map.fitBounds(pts, { padding: [30, 30] });
+  const markers = {};
+  const popup = (f, c, mode) => `<div class="mp">${f.photo ? `<div class="mp-photo" style="background-image:url('${f.photo}')"></div>` : ''}
+    <div class="mp-body">${f.logo ? `<img class="mp-logo" src="${f.logo}" alt="">` : ''}<div><b><a href="/facilities/facility.html?id=${f.id}">${npEsc(f.name)}</a></b><br>${npEsc(f.city || '')}` +
+    (c ? `<br><span class="mp-who">${mode === 'current' ? 'Covered by' : 'Nearest'}: ${npEsc(c.person.name.split(' ')[0])}${c.drive ? ' · ' + npEsc(npLegs(c.drive)) : ''}</span>` : '') + `</div></div></div>`;
+  const draw = mode => {
+    layer.clearLayers();
+    const used = {};
+    fac.forEach(f => {
+      const c = npCover(f, staff, drive, mode);
+      const color = c ? npPersonColor(c.person) : '#94a3b8';
+      if (c) {
+        used[c.person.id] = c.person;
+        if (c.person.lat != null) L.polyline([[c.person.lat, c.person.lng], [f.lat, f.lng]], { color, weight: 2, opacity: .55, dashArray: mode === 'proposed' ? '6 6' : null }).addTo(layer);
+      }
+      markers[f.id] = L.circleMarker([f.lat, f.lng], { radius: 9, color: '#fff', weight: 2, fillColor: f.status === 'onboarding' ? '#f59e0b' : color, fillOpacity: .95 })
+        .addTo(layer).bindPopup(popup(f, c, mode), { maxWidth: 280, minWidth: 260 });
+    });
+    Object.values(used).forEach(p => { if (p.lat != null) L.circleMarker([p.lat, p.lng], { radius: 6, color: npPersonColor(p), weight: 3, fillColor: '#fff', fillOpacity: 1 }).addTo(layer).bindPopup(`<b>${npEsc(p.name)}</b><br>Home base: ${npEsc(p.base)}`); });
+    if (scPt) L.circleMarker(scPt, { radius: 11, color: '#fff', weight: 3, fillColor: '#10b981', fillOpacity: 1 }).addTo(layer)
+      .bindPopup(`<b>${npEsc(sc ? sc.name : 'Service Center')}</b>${sc && sc.city ? '<br>' + npEsc(sc.city) : ''}`);
+    document.getElementById('maplist').innerHTML = fac.slice().sort((a, b) => a.name.localeCompare(b.name)).map(f => {
+      const c = npCover(f, staff, drive, mode);
+      return `<button type="button" class="ml-item" data-id="${f.id}">${f.logo ? `<img src="${f.logo}" alt="">` : '<span></span>'}<span><b>${npEsc(f.name)}</b><small>${npEsc(f.city || '')}${c ? ' · ' + npEsc(c.person.name.split(' ')[0]) : ''}</small></span><i style="background:${c ? npPersonColor(c.person) : '#94a3b8'}"></i></button>`;
+    }).join('');
+    document.querySelectorAll('.ml-item').forEach(b => b.onclick = () => {
+      const m = markers[b.dataset.id]; if (!m) return;
+      document.querySelectorAll('.ml-item').forEach(x => x.classList.toggle('on', x === b));
+      map.flyTo(m.getLatLng(), 12, { duration: .8 });
+      map.once('moveend', () => m.openPopup());
+    });
+    document.getElementById('legend').innerHTML = Object.values(used).map(p => `<span><b style="background:${npPersonColor(p)}"></b>${npEsc(p.name.split(' ')[0])}</span>`).join('') +
+      '<span><b style="background:#10b981"></b>Service center</span>';
+  };
+  npCoverToggle(null, draw);
+  draw(npCoverMode());
+})();
+
+</script>
+</body>
+</html>

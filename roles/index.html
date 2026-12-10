@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roles & Responsibilities · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="v2-grid animate-2" id="people" style="margin-bottom:24px"></div>
+      <div class="role-tabs animate-2" id="tabs" role="tablist"></div>
+      <div id="groups"></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('roles');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Roles & Responsibilities', desc: 'Who owns what.' });
+let groups = [], edits = {};
+const k = (g, it) => g.group + '|' + it.name;
+let removedSet = new Set();
+const val = (g, it, f) => { const e = edits[k(g, it)]; const v = e && e[f] !== undefined ? e[f] : it[f]; return npIsRemoved(removedSet, v) ? '—' : v; };
+const person = n => n && n !== '—' ? `<span class="role-person"><span class="role-av" style="background:${npColor(n)}">${npInitials(n)}</span>${npEsc(n)}</span>` : '<span class="own-missing">Unassigned</span>';
+let active = 'All';
+function draw() {
+  const all = groups.flatMap(g => g.items.map(it => ({ owner: val(g, it, 'owner'), backup: val(g, it, 'backup') })));
+  const counts = {};
+  all.forEach(i => { if (i.owner && i.owner !== '—') counts[i.owner] = (counts[i.owner] || 0) + 1; });
+  const backups = n => all.filter(i => i.backup === n).length;
+  document.getElementById('people').innerHTML = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([n, c]) =>
+    `<div class="v2-card accent"><h3>${npEsc(n)}</h3><div class="big">${c}</div><div class="sub">primary · ${backups(n)} backup</div></div>`).join('');
+  document.getElementById('tabs').innerHTML = ['All', ...groups.map(g => g.group)].map(t =>
+    `<button type="button" role="tab" aria-selected="${t === active}" class="role-tab ${t === active ? 'on' : ''}" data-t="${npEsc(t)}">${npEsc(t)}</button>`).join('');
+  document.querySelectorAll('.role-tab').forEach(b => b.onclick = () => { active = b.dataset.t; draw(); });
+  const shown = groups.filter(g => active === 'All' || g.group === active);
+  const host = document.getElementById('groups');
+  host.innerHTML = shown.map((g, i) => `<div id="s${i}"></div><div class="table-wrap"><table><thead><tr>
+      <th>${g.group === 'Processes' ? 'Process' : g.group === 'Vendors' ? 'Vendor' : 'System'}</th><th>${g.group === 'Vendors' ? 'Product / service' : 'Function'}</th>
+      <th>Owner${npInfo('The one person who drives decisions and is accountable for this area. Click a name to change it.')}</th>
+      <th>Backup${npInfo('Covers absences and takes escalations. Click a name to change it.')}</th><th>Notes</th></tr></thead><tbody>
+      ${g.items.map(it => `<tr><td class="first">${npEsc(it.name)}</td><td>${npEsc(it.function)}</td>
+        ${['owner', 'backup'].map(f => `<td><button type="button" class="own-edit" data-k="${npEsc(k(g, it))}" data-f="${f}" data-cur="${npEsc(val(g, it, f) === '—' ? '' : val(g, it, f))}">${person(val(g, it, f))}<span class="pen">Edit</span></button></td>`).join('')}
+        <td>${npEsc(it.notes)}</td></tr>`).join('')}</tbody></table></div>`).join('');
+  shown.forEach((g, i) => { document.getElementById('s' + i).innerHTML = npSection(`${g.group} · ${g.items.length}`); });
+  host.querySelectorAll('.own-edit').forEach(btn => btn.onclick = () => {
+    const key = btn.dataset.k, f = btn.dataset.f;
+    btn.outerHTML = `<input class="own-input" list="np-people" value="${npEsc(btn.dataset.cur)}" data-k="${npEsc(key)}" aria-label="${f}" placeholder="Name, or blank for unassigned">`;
+    const inp = host.querySelector(`.own-input[data-k="${CSS.escape(key)}"]`);
+    inp.focus(); inp.select();
+    const done = async commit => {
+      if (commit) { edits[key] = Object.assign({}, edits[key], { [f]: inp.value.trim() || '—' }); await npStorePut('roles-edits', edits); }
+      draw();
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
+    inp.onblur = () => done(true);
+  });
+}
+(async () => {
+  groups = await npData('roles');
+  edits = await npStoreGet('roles-edits');
+  removedSet = await npRemovedSet();
+  const names = [...new Set(groups.flatMap(g => g.items.flatMap(it => [it.owner, it.backup])).concat((await npData('it_staff')).map(x => x.name.split(' ')[0])).filter(n => n && n !== '—'))].sort();
+  document.body.insertAdjacentHTML('beforeend', `<datalist id="np-people">${names.map(n => `<option value="${npEsc(n)}">`).join('')}</datalist>`);
+  draw();
+})();
+
+</script>
+</body>
+</html>

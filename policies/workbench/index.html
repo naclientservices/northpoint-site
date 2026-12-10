@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Policy Workbench · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="pol-switch animate-1"><a href="/policies/">Library</a><a href="/policies/workbench/" class="on" aria-current="page">Workbench</a></div>
+      <div class="v2-grid animate-2" id="cards" style="margin-bottom:24px"></div>
+      <div id="cross" class="animate-2"></div>
+      <div class="pol-bar animate-2">
+        <div class="role-tabs" id="filters" role="tablist"></div>
+        <div class="pol-actions">
+          <span class="note" id="saved" role="status"></span>
+          <button type="button" class="pol-btn" id="copy">Copy status for email</button>
+          <button type="button" class="pol-btn primary" id="add">+ Add policy</button>
+        </div>
+      </div>
+      <form class="pol-add" id="addform" hidden>
+        <input name="title" placeholder="Policy name" required aria-label="Policy name">
+        <input name="summary" placeholder="One-line summary (optional)" aria-label="Summary">
+        <button type="submit" class="pol-btn primary">Add</button>
+        <button type="button" class="pol-btn" id="addcancel">Cancel</button>
+      </form>
+      <div class="table-wrap animate-3"><table class="pol-table">
+        <thead><tr><th>Policy</th><th>In effect</th><th>2026 status</th><th>Draft</th><th>Target</th><th>Sent to Legal</th><th>Notes</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <p class="note" style="margin-top:12px">Your edits save to this computer automatically. Suggested policies are ones a healthcare company is expected to have; remove any that don't apply.</p>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('policies');
+
+npCrumbs([{ label: 'Policies', href: '/policies/' }, { label: 'Workbench' }]);
+document.getElementById('head').innerHTML = npHead({ title: 'Policy Workbench', desc: 'Where each update stands.' });
+const STATUSES = [
+  ['not_started', 'Not started'], ['drafting', 'Drafting'], ['ready_for_legal', 'Ready for Legal'],
+  ['with_legal', 'With Legal'], ['approved', 'Approved'], ['published', 'Published'],
+];
+const SLABEL = Object.fromEntries(STATUSES);
+const SUGGESTED = [
+  ['risk-analysis', 'Security Risk Analysis', 'How and how often we assess risks to company and resident data.'],
+  ['incident-response', 'Security Incident Response', 'What happens, and who does what, when something goes wrong.'],
+  ['contingency', 'Backup & Disaster Recovery', 'How systems and data come back after an outage or disaster.'],
+  ['training', 'Security Awareness Training', 'What every employee learns about security, and when.'],
+  ['mobile', 'Mobile Devices & BYOD', 'Company and personal phones and tablets that touch company data.'],
+  ['vendor-access', 'Vendor & Business Associate Access', 'How outside vendors get, use, and lose access.'],
+];
+const slug = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+let state = { entries: {}, added: [], removed: [] }, catalog = [], notes = [], src = 'sample', filter = 'all', saveTimer;
+
+async function load() {
+  src = await npSource();
+  catalog = (await npData('policies')).map(p => ({ ...p, id: p.number || slug(p.title) }));
+  notes = await npData('policy_notes');
+  document.getElementById('cross').innerHTML = notes.length ? `<details class="pol-cross"><summary>Applies to every current policy <span class="pol-count">${notes.length}</span></summary><ul>${notes.map(n => `<li>${npEsc(n)}</li>`).join('')}</ul></details>` : '';
+  try { const r = await fetch('/api/policy-tracker'); if (r.ok) state = Object.assign(state, await r.json()); } catch {}
+  state.added = state.added || []; state.removed = state.removed || [];
+  draw();
+}
+function list() {
+  const have = new Set(catalog.map(p => slug(p.title)));
+  const sug = SUGGESTED.filter(([id, t]) => !have.has(slug(t))).map(([id, title, summary]) => ({ id: 'sug-' + id, title, summary, gap: true, suggested: true }));
+  return [...catalog, ...state.added.map(a => ({ ...a, custom: true })), ...sug].filter(p => !state.removed.includes(p.id));
+}
+const entry = id => state.entries[id] || (state.entries[id] = { status: 'not_started', draft: '', target: '', sent: '', notes: '' });
+
+function save() {
+  clearTimeout(saveTimer);
+  document.getElementById('saved').textContent = 'Saving…';
+  saveTimer = setTimeout(async () => {
+    try {
+      const r = await fetch('/api/policy-tracker', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) });
+      document.getElementById('saved').textContent = r.ok ? 'Saved' : "Couldn't save";
+    } catch { document.getElementById('saved').textContent = "Couldn't save (is the server running?)"; }
+  }, 500);
+}
+
+function draw() {
+  const items = list();
+  const count = k => items.filter(p => entry(p.id).status === k).length;
+  const inEffect = items.filter(p => p.file);
+  const oldest = inEffect.map(p => p.updated).filter(Boolean).sort()[0];
+  const card = (h, big, sub = '') => `<div class="v2-card accent"><h3>${h}</h3><div class="big">${big}</div><div class="sub">${sub}</div></div>`;
+  document.getElementById('cards').innerHTML =
+    card('Policies', items.length, `${inEffect.length} in effect · ${items.filter(p => p.plan).length} planned · ${items.filter(p => p.suggested).length} suggested`) +
+    card('In effect since', oldest ? oldest.slice(0, 4) : '—', `${inEffect.reduce((n, p) => n + (p.review || []).length, 0)} known issues in current versions`) +
+    card('In progress', count('drafting') + count('ready_for_legal'), 'drafting or ready for Legal') +
+    card('With Legal', count('with_legal'), 'awaiting review') +
+    card('Done', count('approved') + count('published'), 'approved or published');
+
+  const fl = [['all', 'All'], ['todo', 'Not started'], ['active', 'In progress'], ['with_legal', 'With Legal'], ['done', 'Done']];
+  document.getElementById('filters').innerHTML = fl.map(([k, l]) =>
+    `<button type="button" role="tab" aria-selected="${k === filter}" class="role-tab ${k === filter ? 'on' : ''}" data-f="${k}">${l}</button>`).join('');
+  document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; draw(); });
+
+  const match = s => filter === 'all' || (filter === 'todo' && s === 'not_started') || (filter === 'active' && (s === 'drafting' || s === 'ready_for_legal'))
+    || (filter === 'with_legal' && s === 'with_legal') || (filter === 'done' && (s === 'approved' || s === 'published'));
+  const rows = items.filter(p => match(entry(p.id).status));
+  document.getElementById('rows').innerHTML = rows.length ? rows.map(p => {
+    const e = entry(p.id);
+    const current = p.file
+      ? `<a href="/data/${src}/policies/${encodeURIComponent(p.file)}" data-doc="${npEsc(p.title)}">${npEsc(p.number || 'PDF')}</a><div class="note">${npEsc(p.updated || '')}</div>`
+      : `<span class="pill ${p.suggested ? 'pending' : 'new'}">${p.suggested ? 'Suggested' : p.kind === 'procedure' ? 'Procedure' : p.plan ? 'Planned' : 'New'}</span>`;
+    const more = (label, xs) => xs && xs.length ? `<details class="pol-more"><summary>${label} <span class="pol-count">${xs.length}</span></summary><ul>${xs.map(x => `<li>${npEsc(x)}</li>`).join('')}</ul></details>` : '';
+    const draftLink = /^https?:\/\//.test(e.draft) ? `<a class="pol-open" href="${npEsc(e.draft)}" target="_blank" rel="noopener" aria-label="Open draft">↗</a>` : '';
+    return `<tr data-id="${npEsc(p.id)}">
+      <td class="first"><div class="pol-title">${p.emoji ? p.emoji + ' ' : ''}${npEsc(p.title)}</div><div class="note">${npEsc(p.summary || '')}</div>${more("What's out of date", p.review)}${more('From the plan', p.detail)}</td>
+      <td>${current}</td>
+      <td><select class="pol-in st-${e.status}" data-k="status" aria-label="2026 status for ${npEsc(p.title)}">${STATUSES.map(([k, l]) => `<option value="${k}" ${k === e.status ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+      <td><div class="pol-draft"><input class="pol-in" data-k="draft" value="${npEsc(e.draft)}" placeholder="Paste Doc link" aria-label="Draft link">${draftLink}</div></td>
+      <td><input class="pol-in" type="date" data-k="target" value="${npEsc(e.target)}" aria-label="Target date"></td>
+      <td><input class="pol-in" type="date" data-k="sent" value="${npEsc(e.sent)}" aria-label="Sent to Legal"></td>
+      <td><input class="pol-in wide" data-k="notes" value="${npEsc(e.notes)}" placeholder="Next step…" aria-label="Notes"></td>
+      <td>${p.file ? '' : `<button type="button" class="pol-x" data-rm aria-label="Remove ${npEsc(p.title)}">×</button>`}</td>
+    </tr>`;
+  }).join('') : '<tr><td class="empty" colspan="8">Nothing here.</td></tr>';
+
+  document.querySelectorAll('#rows tr[data-id]').forEach(tr => {
+    const id = tr.dataset.id;
+    tr.querySelectorAll('.pol-in').forEach(el => {
+      el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+        entry(id)[el.dataset.k] = el.value;
+        if (el.dataset.k === 'status') { el.className = 'pol-in st-' + el.value; if (el.value === 'with_legal' && !entry(id).sent) entry(id).sent = new Date().toISOString().slice(0, 10); save(); draw(); return; }
+        save();
+      });
+      if (el.dataset.k === 'draft') el.addEventListener('change', draw);
+    });
+    const rm = tr.querySelector('[data-rm]');
+    if (rm) rm.onclick = () => {
+      if (id.startsWith('sug-') || catalog.some(c => c.id === id)) state.removed.push(id); else state.added = state.added.filter(a => a.id !== id);
+      save(); draw();
+    };
+  });
+}
+
+document.getElementById('rows').addEventListener('click', e => {
+  const a = e.target.closest('a[data-doc]');
+  if (!a) return;
+  e.preventDefault();
+  npViewDoc(a.getAttribute('href'), a.dataset.doc);
+});
+document.getElementById('add').onclick = () => { const f = document.getElementById('addform'); f.hidden = false; f.title.focus(); };
+document.getElementById('addcancel').onclick = () => { document.getElementById('addform').hidden = true; };
+document.getElementById('addform').onsubmit = e => {
+  e.preventDefault();
+  const t = e.target.title.value.trim(); if (!t) return;
+  state.added.push({ id: 'new-' + slug(t) + '-' + Date.now().toString(36), title: t, summary: e.target.summary.value.trim() });
+  e.target.reset(); e.target.hidden = true; save(); draw();
+};
+document.getElementById('copy').onclick = async () => {
+  const lines = list().map(p => { const e = entry(p.id); return `- ${p.number ? p.number + ' ' : ''}${p.title}: ${SLABEL[e.status]}${e.target ? ' (target ' + e.target + ')' : ''}${e.notes ? ', ' + e.notes : ''}`; });
+  try { await navigator.clipboard.writeText('IT policy updates, status:\n' + lines.join('\n')); document.getElementById('saved').textContent = 'Copied'; }
+  catch { document.getElementById('saved').textContent = "Couldn't copy"; }
+};
+load();
+
+</script>
+</body>
+</html>

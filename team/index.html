@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IT Team · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="pol-bar animate-2"><span class="note" id="saved" role="status"></span>
+        <div class="pol-actions"><button type="button" class="pol-btn primary" id="add">+ Add person</button></div></div>
+      <form class="pol-add" id="addform" hidden>
+        <input name="name" placeholder="Full name" required aria-label="Full name">
+        <input name="title" placeholder="Title" aria-label="Title">
+        <button type="submit" class="pol-btn primary">Add</button><button type="button" class="pol-btn" id="cancel">Cancel</button>
+      </form>
+      <div class="tm-grid animate-3" id="grid"></div>
+      <div id="s-removed"></div><div class="tm-grid" id="removed"></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('team');
+
+document.getElementById('head').innerHTML = npHead({ title: 'IT Team', desc: "Who's on deck." });
+let team = {}, staff = [], groups = [], redits = {}, swEdits = {}, confirmId = null;
+const full = n => { const s = staff.find(x => x.name === n || x.name.split(' ')[0] === n); return s ? s.name : n; };
+function people() {
+  const names = new Set(staff.map(x => x.name));
+  groups.forEach(g => g.items.forEach(it => ['owner', 'backup'].forEach(f => { const e = redits[g.group + '|' + it.name]; const v = e && e[f] !== undefined ? e[f] : it[f]; if (v && v !== '—') names.add(full(v)); })));
+  Object.keys(team).forEach(n => names.add(n));
+  return [...names].map(n => {
+    const st = staff.find(x => x.name === n) || {}, t = team[n] || {};
+    const first = n.split(' ')[0], mine = v => v && (v === n || v === first);
+    let owns = 0, backs = 0;
+    groups.forEach(g => g.items.forEach(it => { const e = redits[g.group + '|' + it.name] || {};
+      if (mine(e.owner !== undefined ? e.owner : it.owner)) owns++; if (mine(e.backup !== undefined ? e.backup : it.backup)) backs++; }));
+    return { name: n, title: t.title || st.title || '', base: st.base || '', status: t.status || 'active', owns, backs };
+  }).sort((a, b) => b.owns - a.owns || a.name.localeCompare(b.name));
+}
+async function save() { document.getElementById('saved').textContent = (await npStorePut('team', team)) ? 'Saved' : "Couldn't save"; }
+function card(p) {
+  const removing = confirmId === p.name;
+  return `<div class="tm-card ${p.status}">
+    <div class="tm-top"><span class="role-av tm-av" style="background:${npColor(p.name)}">${npInitials(p.name)}</span>
+      <div><b>${npEsc(p.name)}</b><small>${npEsc(p.title || '—')}${p.base ? ' · ' + npEsc(p.base) : ''}</small></div></div>
+    <div class="tm-facts"><span><b>${p.owns}</b> owns</span><span><b>${p.backs}</b> backup</span></div>
+    ${p.status === 'removed'
+      ? `<button type="button" class="pol-btn" data-restore="${npEsc(p.name)}">Restore</button>`
+      : removing
+        ? `<div class="tm-confirm"><span>${p.owns + p.backs ? `${p.owns + p.backs} area${p.owns + p.backs === 1 ? '' : 's'} will need a new owner.` : 'Remove from the team?'}</span>
+           <button type="button" class="pol-btn danger" data-remove="${npEsc(p.name)}">Remove</button><button type="button" class="pol-btn" data-keep>Keep</button></div>`
+        : `<button type="button" class="tm-x" data-ask="${npEsc(p.name)}">Remove…</button>`}
+  </div>`;
+}
+function draw() {
+  const ps = people(), active = ps.filter(p => p.status !== 'removed'), gone = ps.filter(p => p.status === 'removed');
+  document.getElementById('grid').innerHTML = active.map(card).join('');
+  document.getElementById('s-removed').innerHTML = gone.length ? npSection('Removed') : '';
+  document.getElementById('removed').innerHTML = gone.map(card).join('');
+  document.querySelectorAll('[data-ask]').forEach(b => b.onclick = () => { confirmId = b.dataset.ask; draw(); });
+  document.querySelectorAll('[data-keep]').forEach(b => b.onclick = () => { confirmId = null; draw(); });
+  document.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => { const n = b.dataset.remove; team[n] = Object.assign({}, team[n], { status: 'removed', removed: npISO(new Date()) }); confirmId = null; await save(); draw(); });
+  document.querySelectorAll('[data-restore]').forEach(b => b.onclick = async () => { const n = b.dataset.restore; team[n] = Object.assign({}, team[n], { status: 'active' }); await save(); draw(); });
+}
+const form = document.getElementById('addform');
+document.getElementById('add').onclick = () => { form.hidden = false; form.name.focus(); };
+document.getElementById('cancel').onclick = () => { form.hidden = true; form.reset(); };
+form.onsubmit = async e => { e.preventDefault(); const n = form.name.value.trim(); if (!n) return;
+  team[n] = { status: 'active', title: form.title.value.trim(), added: npISO(new Date()) }; form.reset(); form.hidden = true; await save(); draw(); };
+(async () => {
+  [staff, groups] = await Promise.all([npData('it_staff'), npData('roles')]);
+  [team, redits] = await Promise.all([npTeam(), npStoreGet('roles-edits')]);
+  draw();
+})();
+
+</script>
+</body>
+</html>

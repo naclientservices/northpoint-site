@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Facilities · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="fl-bar animate-2">
+        <nav class="fh-tabs fl-lenses" id="lenses" role="tablist" aria-label="View"></nav>
+      </div>
+      <div class="fl-layout animate-3">
+        <div class="fl-main" id="main"></div>
+        <aside class="fl-mapcol"><div id="minimap"></div><p class="note" id="maphint"></p></aside>
+      </div>
+
+    </div>
+  </div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+npShell('facilities');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Facilities', desc: 'Every site, at a glance.' });
+const LENSES = [['list', 'List'], ['status', 'Status'], ['work', 'Work'], ['coverage', 'Coverage']];
+const LENS_TIP = {
+  list: 'Every site and who covers it. Click a row for contacts, coverage and directions.',
+  status: 'What is down right now, from Uptime Kuma and NinjaOne. Check here first when the phone rings.',
+  work: 'Open tickets by site. Look for the site that keeps coming back: that is a project, not a ticket.',
+  coverage: 'Who covers which site and how far they drive. Flip to Proposed to test a better split before you suggest it.',
+};
+let lens = new URLSearchParams(location.search).get('lens') || localStorage.getItem('np-fleet-lens') || 'list';
+if (!LENSES.some(([k]) => k === lens)) lens = 'list';
+let openId = null;
+(async () => {
+  const [allFac, tix, staff, drive] = await Promise.all(['facilities', 'tickets', 'it_staff', 'drive_times'].map(npData));
+  const up = await npUptime();
+  let rounds = { schedule: {}, log: [] };
+  try { const r = await fetch('/api/rounds'); if (r.ok) rounds = await r.json(); } catch {}
+  const plan = npRoundsPlan(allFac, rounds);
+  const fac = allFac.filter(f => !f.service_center);
+  const sc = allFac.find(f => f.service_center);
+  const openT = id => tix.filter(t => t.facility_id === id && t.status !== 'closed');
+  const rows = () => fac.map(f => {
+    const st = npFacilityStatus(up, f.id), c = npCover(f, staff, drive, lens === 'coverage' ? npCoverMode() : 'current'), rp = plan.find(x => x.f.id === f.id), ot = openT(f.id);
+    const oldest = ot.map(t => t.opened).filter(Boolean).sort()[0];
+    return { ...f, st, state: st ? st.state : 'none', c, who: c ? c.person.name : '', rp, open: ot.length, oldest,
+      next: rp ? rp.next : '', lastCheck: rp && rp.last ? rp.last.date : '' };
+  });
+
+  // ── Minimap
+  const map = L.map('minimap', { scrollWheelZoom: false, zoomControl: false, attributionControl: false });
+  npMapSettle(map);
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+  npAddTiles(map);
+  const layer = L.layerGroup().addTo(map), markers = {};
+  const pts = fac.filter(f => f.lat != null).map(f => [f.lat, f.lng]);
+  if (sc && sc.lat != null) pts.push([sc.lat, sc.lng]);
+  const home = (animate) => animate === false ? map.fitBounds(pts, { padding: [24, 24] }) : map.flyToBounds(pts, { padding: [24, 24], duration: 1.2, easeLinearity: 0.2 });
+  home(false);
+  const colorFor = r => lens === 'status' ? (r.state === 'down' ? '#ef4444' : r.state === 'warn' || r.state === 'pending' ? '#f59e0b' : r.state === 'up' ? '#10b981' : '#94a3b8')
+    : lens === 'work' ? (r.open ? '#e5466b' : '#94a3b8')
+    : r.c ? npPersonColor(r.c.person) : '#8b5cf6';
+  const focus = (id, fly = true) => {
+    document.querySelectorAll('[data-fac]').forEach(el => el.classList.toggle('sel', el.dataset.fac === id));
+    const m = markers[id]; if (!m) return;
+    Object.values(markers).forEach(x => { x.setStyle({ weight: 2 }); x.closeTooltip(); });
+    m.setStyle({ weight: 4 }); m.bringToFront();
+    if (fly) map.flyTo(m.getLatLng(), 10, { duration: 1.4, easeLinearity: 0.2 });
+    m.openTooltip();
+  };
+  const drawMap = list => {
+    layer.clearLayers();
+    list.forEach(r => {
+      if (r.lat == null) return;
+      const radius = lens === 'work' ? 7 + Math.min(r.open, 6) * 2 : 8;
+      markers[r.id] = L.circleMarker([r.lat, r.lng], { radius, color: '#fff', weight: 2, fillColor: colorFor(r), fillOpacity: .95 })
+        .addTo(layer).bindTooltip(npEsc(r.name), { direction: 'top', offset: [0, -6] })
+        .on('click', () => { const el = document.querySelector(`[data-fac="${r.id}"]`); if (lens === 'list' && el) { if (openId !== r.id) el.querySelector('.fx-row').click(); } else focus(r.id, false); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+    });
+    if (sc && sc.lat != null) L.circleMarker([sc.lat, sc.lng], { radius: 7, color: '#fff', weight: 2, fillColor: '#10b981', fillOpacity: 1 }).addTo(layer).bindTooltip(npEsc(sc.name), { direction: 'top' });
+    document.getElementById('maphint').innerHTML = lens === 'status' ? 'Green up · yellow camera or printer down · red network down · gray not monitored' : lens === 'work' ? 'Bigger dot = more open tickets' : 'Colored by who covers it';
+  };
+
+  // ── Lenses
+  const nextTxt = r => !r.rp ? '—' : r.rp.due ? (r.rp.overdue > 0 ? `${r.rp.overdue}d overdue` : 'Today') : npWhen(r.rp.next);
+  const statusTxt = r => !r.st ? 'Not monitored' : r.state === 'down' || r.state === 'warn' ? `${r.st.down.length} down` : r.state === 'pending' ? 'Checking' : 'All up';
+  const facCell = r => `<span class="fl-name">${r.logo ? `<img class="fl-logo" src="${r.logo}" alt="">` : '<span class="fl-logo"></span>'}<a href="/facilities/facility.html?id=${r.id}">${npEsc(r.name)}</a></span>`;
+  const person = r => r.c ? `<span class="role-person"><span class="role-av" style="background:${npPersonColor(r.c.person)}">${npInitials(r.c.person.name)}</span>${npEsc(r.c.person.name.split(' ')[0])}</span>` : '—';
+
+  const draw = () => {
+    localStorage.setItem('np-fleet-lens', lens);
+    history.replaceState(null, '', lens === 'list' ? location.pathname : `?lens=${lens}`);
+    const lensesEl = document.getElementById('lenses');
+    const R = rows();
+    const down = R.filter(r => r.state === 'down').length, openAll = R.reduce((n, r) => n + r.open, 0), dueNow = R.filter(r => r.rp && r.rp.due).length;
+    const badge = { status: down, work: openAll + dueNow };
+    lensesEl.innerHTML = LENSES.map(([k, l]) => `<button type="button" role="tab" data-l="${k}" class="${k === lens ? 'on' : ''}" aria-selected="${k === lens}"${npTipAttr(LENS_TIP[k])}>${l}${badge[k] ? ` <span class="pol-count${k === 'status' ? ' red' : ''}">${badge[k]}</span>` : ''}</button>`).join('');
+    lensesEl.querySelectorAll('button').forEach(b => b.onclick = () => { lens = b.dataset.l; draw(); });
+    if (lens === 'coverage') npCoverToggle(null, () => draw()); else npHeaderToggle({ id: 'cover', remove: true });
+
+    const main = document.getElementById('main');
+    if (lens === 'list') {
+      const order = R.slice().sort((a, b) => (b.state === 'down') - (a.state === 'down') || (b.state === 'warn') - (a.state === 'warn') || a.name.localeCompare(b.name));
+      const near = f => npNearestIT(f, staff, drive);
+      const dash = v => v ? npEsc(v) : '<span class="fh-missing">Not recorded</span>';
+      const tel = v => v ? `<a href="tel:${npEsc(v)}">${npEsc(v)}</a>` : dash(null);
+      const drawer = r => {
+        const n = near(r), m = r.maintenance || null, ad = r.administrator_contact || (r.administrator ? { name: r.administrator } : null), dn = r.don_contact || (r.don ? { name: r.don } : null);
+        const contact = (label, c) => `<div class="fd-item"><dt>${label}</dt>${c && c.name
+          ? `<dd class="fd-main">${npEsc(c.name)}${npVerified(c)}</dd>${c.phone && npPhone(c.phone) !== npPhone(r.phone) ? `<dd><a href="tel:${npEsc(c.phone)}">${npEsc(npPhone(c.phone))}</a></dd>` : ''}${c.email ? `<dd class="fd-trunc"><a href="mailto:${npEsc(c.email)}" title="${npEsc(c.email)}">${npEsc(c.email)}</a></dd>` : ''}`
+          : `<dd class="fh-missing">Not recorded</dd>`}</div>`;
+        const tech = (label, t) => `<div class="fd-item"><dt>${label}</dt>${t ? `<dd class="fd-main">${npEsc(t.person.name)}</dd><dd class="fd-sub">${t.drive ? `${npEsc(npLegs(t.drive))} from ${npEsc(t.person.base)}` : npEsc(t.person.base || '')}</dd>` : '<dd class="fh-missing">—</dd>'}</div>`;
+        return `<div class="fd" id="fd-${r.id}">
+          <div class="fd-cols">
+            <dl class="fd-col"><div class="fd-h">People</div>${contact('Administrator', ad)}${contact('Director of Nursing', dn)}${contact('Maintenance', m)}</dl>
+            <dl class="fd-col"><div class="fd-h">Coverage</div>${tech('Assigned', r.c)}${tech('Shortest drive', n && (!r.c || n.person.id !== r.c.person.id) ? n : null)}</dl>
+            <dl class="fd-col"><div class="fd-h">Place</div>
+              <div class="fd-item"><dt>Main line</dt>${r.phone ? `<dd class="fd-main"><a href="tel:${npEsc(r.phone)}">${npEsc(npPhone(r.phone))}</a></dd>` : '<dd class="fh-missing">Not recorded</dd>'}</div>
+              <div class="fd-item"><dt>Address</dt><dd class="fd-main">${npEsc(r.address || '—')}</dd><dd class="fd-sub">${npEsc(r.city || '')}</dd>${r.address ? `<dd><a href="${npDirections(r)}" target="_blank" rel="noopener">Directions ↗</a></dd>` : ''}</div>
+            </dl>
+          </div>
+          <div class="fd-actions"><a href="/facilities/facility.html?id=${r.id}&fire=1" class="pol-btn fd-fire">Fire mode</a><a href="/facilities/facility.html?id=${r.id}" class="pol-btn primary">Open facility →</a></div>
+        </div>`;
+      };
+      main.innerHTML = `<div class="fx" role="list">${order.map(r => `
+        <div class="fx-item ${openId === r.id ? 'open' : ''}" role="listitem" data-fac="${r.id}">
+          <button type="button" class="fx-row" aria-expanded="${openId === r.id}" aria-controls="fd-${r.id}">
+            ${npStatusDot(r.st)}
+            ${r.logo ? `<img class="fl-logo" src="${r.logo}" alt="">` : '<span class="fl-logo"></span>'}
+            <span class="fx-name"><b>${npEsc(r.name)}</b><small>${npEsc(r.city || '')}</small></span>
+            <span class="fx-who">${person(r)}</span>
+            <span class="fx-open ${r.open ? 'warn' : ''}">${r.open} open</span>
+            <span class="fx-next">${nextTxt(r)}</span>
+            <svg class="fx-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="fx-drawer">${drawer(r)}</div>
+        </div>`).join('')}</div>`;
+      main.querySelectorAll('.fx-row').forEach(btn => btn.onclick = e => {
+        const item = btn.closest('.fx-item'), id = item.dataset.fac, opening = openId !== id;
+        openId = opening ? id : null;
+        main.querySelectorAll('.fx-item').forEach(x => { const on = x.dataset.fac === openId; x.classList.toggle('open', on); x.querySelector('.fx-row').setAttribute('aria-expanded', on); });
+        if (opening) { focus(id); setTimeout(() => { const d = item.querySelector('.fx-drawer'), b = d.getBoundingClientRect();
+          const top = item.getBoundingClientRect().top, by = b.bottom > innerHeight - 16 ? Math.min(b.bottom - innerHeight + 24, top - 80) : 0;
+          if (by > 0) window.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }, 320); } else { document.querySelectorAll('[data-fac]').forEach(el => el.classList.remove('sel')); home(); }
+      });
+    } else {
+      const cols = {
+        status: [
+          { key: 'state', label: '', render: r => npStatusDot(r.st) },
+          { key: 'name', label: 'Facility', render: facCell },
+          { key: 'state', label: 'Status', render: r => `<span class="${r.state === 'down' ? 'fl-bad' : r.state === 'warn' ? 'fl-warn' : ''}">${statusTxt(r)}</span>` },
+          { key: 'down', label: 'Down', render: r => r.st && r.st.down.length ? r.st.down.map(m => `${npEsc(m.name)}${m.since ? ` <span class="note">${npSinceTxt(m.since)}</span>` : ''}`).join('<br>') : '—' },
+          { key: 'monitors', label: 'Monitors', render: r => r.st ? r.st.monitors.length : '—' },
+        ],
+        work: [
+          { key: 'name', label: 'Facility', render: facCell },
+          { key: 'open', label: 'Open tickets', render: r => r.open ? `<b>${r.open}</b>` : '0' },
+          { key: 'oldest', label: 'Oldest', render: r => r.oldest ? npAgo(r.oldest) : '—' },
+          { key: 'next', label: 'Next check-in', render: nextTxt },
+          { key: 'lastCheck', label: 'Last check-in', render: r => r.lastCheck ? npAgo(r.lastCheck) : '—' },
+          { key: 'orders', label: 'Orders', render: () => '<span class="note">soon</span>' },
+        ],
+        coverage: [
+          { key: 'name', label: 'Facility', render: facCell },
+          { key: 'region', label: 'Region', render: r => r.region ? npEsc(r.region[0].toUpperCase() + r.region.slice(1)) : '—' },
+          { key: 'who', label: npCoverMode() === 'current' ? 'Covered by' : 'Nearest', render: person },
+          { key: 'drive', label: 'Drive', render: r => r.c && r.c.drive ? npEsc(npLegs(r.c.drive)) + (r.c.drive.source === 'estimated' ? ' <span class="note">est.</span>' : '') : '—' },
+        ],
+      }[lens];
+      main.innerHTML = '<div id="tbl"></div>';
+      const sorted = lens === 'status' ? R.slice().sort((a, b) => ['down', 'pending', 'up', 'none'].indexOf(a.state) - ['down', 'pending', 'up', 'none'].indexOf(b.state))
+        : lens === 'work' ? R.slice().sort((a, b) => b.open - a.open || (b.rp ? b.rp.score : 0) - (a.rp ? a.rp.score : 0)) : R;
+      npTable(document.getElementById('tbl'), sorted, cols);
+      document.querySelectorAll('#tbl tbody tr').forEach((tr, i) => { const r = sorted[i]; if (r) tr.dataset.fac = r.id; });
+    }
+    if (lens !== 'list') document.querySelectorAll('[data-fac]').forEach(el => {
+      el.addEventListener('mouseenter', () => focus(el.dataset.fac, false));
+      el.addEventListener('mouseleave', () => { const m = markers[el.dataset.fac]; if (m && !el.classList.contains('sel')) m.closeTooltip(); });
+    });
+    document.querySelectorAll('tr[data-fac]').forEach(el => el.addEventListener('click', e => { if (!e.target.closest('a')) focus(el.dataset.fac); }));
+    drawMap(R);
+  };
+  draw();
+})();
+
+</script>
+</body>
+</html>

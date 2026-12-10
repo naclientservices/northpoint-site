@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div class="adm-greeting animate-1">
+        <div>
+          <div class="adm-hi" id="hi"></div>
+          <div class="adm-date-str" id="datestr"></div>
+        </div>
+        <div class="adm-status-pill"><span class="status-dot"></span> All systems operational</div>
+      </div>
+
+      <div class="ov-ticker animate-2" id="stats"></div>
+
+      <div class="adm-chips animate-3" id="chips"></div>
+
+      <section class="ov-team animate-3">
+        <div class="ov-h"><h2>On deck</h2><span id="tip-deck"></span><a href="/rounds/" class="ov-link">Rounds →</a></div>
+        <div class="ov-deck" id="deck"></div>
+      </section>
+
+      <div class="adm-bento animate-4">
+        <div class="adm-card">
+          <div class="adm-card-hd">Live activity <span class="adm-live"></span></div>
+          <div id="feed"></div>
+        </div>
+        <div class="adm-card">
+          <div class="adm-card-hd">Coming up</div>
+          <div id="upcoming"></div>
+        </div>
+      </div>
+
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell(null);
+
+(async () => {
+  const [allFac, tix, hw, sw, staff] = await Promise.all(['facilities','tickets','hardware','software','it_staff'].map(npData));
+  const fac = allFac.filter(f => !f.service_center);
+  const who = await npStaffName(), fname = await npFacilityName();
+  document.getElementById('hi').textContent = `${npGreeting()}, ${NP_CONFIG.user.name}`;
+  document.getElementById('datestr').textContent = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const open = tix.filter(t => t.status !== 'closed');
+  const regions = new Set(fac.map(f => f.region).filter(Boolean)).size;
+  const onboarding = fac.filter(f => f.status === 'onboarding').length;
+  if (document.getElementById('sys')) document.getElementById('sys').textContent = [`${fac.length} facilities`, staff.length && `${staff.length} IT staff`, `${sw.length} applications`].filter(Boolean).join(' · ');
+  const stat = (v, l) => `<span class="ov-tk"><b>${v}</b> ${l}</span>`;
+  document.getElementById('stats').innerHTML = [stat(fac.length, 'facilities'), stat(staff.length, 'on the team'), open.length ? stat(open.length, 'open tickets') : '', hw.length ? stat(hw.length, 'devices') : '', stat(sw.length, 'apps')].filter(Boolean).join('<i>·</i>');
+
+  const quiet = hw.filter(h => h.last_seen && npDaysAgo(h.last_seen) >= 182).length;
+  const upd = await npUptime(), upDown = upd.mode === 'live' ? upd.monitors.filter(m => m.status === 'down').length : null;
+  const soon = sw.filter(s => { if (!s.renewal) return false; const d = -npDaysAgo(s.renewal); return d >= 0 && d <= 60; });
+  const chip = (cls, n, l, href) => `<a class="adm-chip adm-chip-${cls}" href="${href}"><span class="adm-chip-num">${n}</span> ${l}</a>`;
+  document.getElementById('chips').innerHTML =
+    (open.length ? chip('ticket', open.length, 'open tickets', '/facilities/') : '') +
+    (soon.length ? chip('teal', soon.length, 'renewals in 60 days', '/software/') : '') +
+    (quiet ? chip('red', quiet, 'devices quiet 6+ months', '/hardware/') : '') +
+    (upDown ? chip('red', upDown, upDown === 1 ? 'monitor down' : 'monitors down', '/facilities/') : '') +
+    (onboarding ? chip('amber', onboarding, 'facilities onboarding', '/facilities/') : '');
+
+  document.getElementById('feed').innerHTML = !tix.length ? '<div class="adm-act-empty">No ticket activity yet. Connects with FreeScout.</div>' : tix.slice(0, 6).map(t => `
+    <div class="adm-act-entry">
+      <div class="adm-act-avatar" style="background:${npColor(t.requester)}">${npInitials(t.requester)}</div>
+      <div class="adm-act-body">
+        <div class="adm-act-text"><span class="adm-act-who">${npEsc(t.requester)}</span> · ${npEsc(t.subject)}</div>
+        <div class="adm-act-time">${npEsc(fname(t.facility_id))} · ${npAgo(t.opened)} · <span class="pill ${t.status}">${t.status}</span></div>
+      </div>
+    </div>`).join('');
+
+  document.getElementById('upcoming').innerHTML = [...sw].filter(s => s.renewal && npDaysAgo(s.renewal) <= 0).sort((a, b) => a.renewal.localeCompare(b.renewal)).slice(0, 4).map(s => {
+    const days = -npDaysAgo(s.renewal);
+    const pct = Math.max(4, Math.min(100, 100 - days / 3));
+    return `<div class="adm-project">
+      <div class="adm-project-hd"><span class="adm-project-name">${npEsc(s.name)} renewal</span><span class="adm-project-meta">in ${days}d</span></div>
+      <div class="adm-project-sub">${npEsc(s.owner || '')}${s.monthly ? ' · $' + s.monthly.toLocaleString() + '/mo' : ''}</div>
+      <div class="adm-project-bar"><div class="adm-project-fill" style="width:${pct}%;background:${days <= 45 ? '#f59e0b' : '#14b8a6'}"></div></div>
+    </div>`; }).join('') || '<div class="adm-act-empty">No renewals coming up.</div>';
+
+  const metrics = {
+    facilities: [[fac.length, 'Facilities'], ...(regions ? [[regions, 'Regions']] : [])],
+    software:   [[sw.length, 'Apps'], [soon.length, 'Renewing']],
+    hardware:   [[hw.length, 'Devices'], [quiet, 'Quiet']],
+  };
+  if (document.getElementById('modules')) document.getElementById('modules').innerHTML = NP_MODULES.map(m => `
+    <a href="${m.href}" class="module-card" data-mod="${m.id}">
+      <div class="module-card-top">
+        <div class="module-card-icon" style="background:${m.tint}">${m.emoji}</div>
+        <span class="module-card-arrow">→</span>
+      </div>
+      <div class="module-card-title">${npEsc(m.label)}</div>
+      <div class="module-card-desc">${npEsc(m.desc)}</div>
+      <div class="module-metrics">
+        ${(metrics[m.id] || []).map(([v, l]) => `<div class="module-metric"><div class="module-metric-value">${v}</div><div class="module-metric-label">${l}</div></div>`).join('')}
+        <div class="module-metric"><div class="module-metric-value" style="color:${m.status === 'built' ? '#34d399' : '#60a5fa'}">${m.status === 'built' ? 'Built' : 'Building'}</div><div class="module-metric-label">Status</div></div>
+      </div>
+    </a>`).join('');
+})();
+
+// ── On deck: each person's check-ins today and this week ──
+document.getElementById('tip-deck').innerHTML = npInfo('Who has check-ins due today and over the next 7 days, from Rounds. Overdue ones count as today.');
+(async () => {
+  const [facs, staff] = await Promise.all([npData('facilities'), npData('it_staff')]);
+  let rounds = { schedule: {}, log: [] };
+  try { const r = await fetch('/api/rounds'); if (r.ok) rounds = await r.json(); } catch {}
+  const removed = await npRemovedSet();
+  const plan = npRoundsPlan(facs, rounds), t0 = npParse(npISO(new Date()));
+  const people = staff.filter(p => !npIsRemoved(removed, p.name)).map(p => {
+    const mine = plan.filter(r => r.f.assigned_it === p.id);
+    const today = mine.filter(r => r.due), week = mine.filter(r => !r.due && (npParse(r.next) - t0) / NP_DAY <= 7);
+    return { p, today, week, n: mine.length };
+  });
+  const chip = r => `<a class="ov-chip ${r.overdue > 0 ? 'late' : ''}" href="/facilities/facility.html?id=${r.f.id}">${npEsc(r.f.name.replace(/\s+(Post[- ]Acute.*|Care Center|Health Care.*|Convalescent.*|Rehabilitation|Rehab|Health C.*)$/i, ''))}${r.overdue > 0 ? ` <small>${r.overdue}d late</small>` : ''}</a>`;
+  document.getElementById('deck').innerHTML = people.map(({ p, today, week, n }) => `<div class="ov-person">
+      <span class="role-av" style="background:${npPersonColor(p)}">${npInitials(p.name)}</span>
+      <div class="ov-who"><b>${npEsc(p.name.split(' ')[0])}</b><small>${n ? n + ' facilities' : npEsc(p.title)}</small></div>
+      <div class="ov-today">${today.length ? today.map(chip).join('') : `<span class="note">${n ? 'Nothing due today' : '—'}</span>`}</div>
+      <div class="ov-week">${week.length ? `${week.length} this week` : ''}</div></div>`).join('');
+})();
+
+</script>
+</body>
+</html>

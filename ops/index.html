@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IT Operations · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="op-top op-3 animate-2">
+        <section class="op-card" aria-labelledby="op-time">
+          <header class="op-hd"><div><h2 id="op-time">Where IT's time goes</h2><p id="bnote"></p></div></header>
+          <div class="op-budget">
+            <div class="op-donut">
+              <svg viewBox="0 0 220 220" id="donut" role="img" aria-label="Weekly hours by bucket"></svg>
+              <div class="op-donut-c" aria-hidden="true"><b id="hours"></b><span>hours a week</span></div>
+            </div>
+            <div class="op-legend" id="blegend"></div>
+          </div>
+          <p class="op-box" id="btake"></p>
+        </section>
+        <section class="op-card" aria-labelledby="op-types">
+          <header class="op-hd"><div><h2 id="op-types">The Four Types<span id="tip-work"></span></h2><p id="wnote"></p></div></header>
+          <div class="op-bar" id="wbar" role="img" aria-label="Share of work by type"></div>
+          <div class="op-types" id="work"></div>
+          <p class="op-box goal">Goal: shrink unplanned work. Every point it drops goes back to projects.</p>
+        </section>
+        <section class="op-card op-debt" aria-labelledby="op-debt">
+          <header class="op-hd"><div><h2 id="op-debt">Technical debt<span id="tip-debt"></span></h2><p id="dsum"></p></div><button type="button" class="pol-btn" id="adddebt" aria-label="Add a debt item">+ Add</button></header>
+          <form class="sw-form" id="debtform" hidden>
+            <input name="item" placeholder="What's the debt? (one line)" required aria-label="Item" class="wide">
+            <input name="area" placeholder="Area (Security, Network…)" aria-label="Area" class="wide">
+            <select name="risk" aria-label="Risk"><option>High</option><option selected>Medium</option><option>Low</option></select>
+            <select name="effort" aria-label="Effort"><option>Quick fix</option><option>Small</option><option selected>Medium</option><option>Large</option></select>
+            <select name="status" aria-label="Status" class="wide"><option>Not started</option><option>In progress</option><option>Decision pending</option><option>Raised with Jeff</option></select>
+            <div class="sw-form-actions"><button type="submit" class="pol-btn primary">Add</button><button type="button" class="pol-btn" id="debtcancel">Cancel</button></div>
+          </form>
+          <div class="op-dl" id="debt"></div>
+        </section>
+      </div>
+      <section class="op-card nw-op animate-3" aria-labelledby="op-net">
+        <header class="op-hd"><div><h2 id="op-net">Network health</h2><p id="nwsum">Uptime Kuma, by facility.</p></div><a class="pol-btn" href="/ops/network/">Open →</a></header>
+        <div class="nw-mini" id="nwmini"></div>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('ops');
+
+// Range toggle (This month / Quarter / Year) returns once real time data exists
+document.getElementById('head').innerHTML = npHead({ title: 'IT Operations', desc: "Where the week goes, and what's in the way.", eyebrow: 'All facilities' });
+const RISK = { High: 'bad', Medium: 'warn', Low: 'low' };
+const STATUSES = ['Not started', 'Raised with Marc', 'Raised with Jeff', 'Audit started', 'In progress', 'Decision pending', 'Accepted for now', 'Done'];
+document.getElementById('tip-work').innerHTML = npInfo('From The Phoenix Project: every piece of IT work is one of four kinds. Business and internal projects move us forward, changes keep things running, unplanned work is the fire. The goal is to shrink unplanned work, because every point it drops goes back to projects.');
+document.getElementById('tip-debt').innerHTML = npInfo('Known shortcuts and gaps we are carrying: things that work today but add risk or cost later. Click an item to change its status.');
+// Network health, compact
+(async () => {
+  const [up, facs] = await Promise.all([npUptime(), npData('facilities')]), el = document.getElementById('nwmini');
+  if (up.mode !== 'live') { el.innerHTML = `<p class="note">${up.mode === 'error' ? "Can't reach Uptime Kuma from this machine." : 'Connects on the office Lenovo, where Uptime Kuma is reachable.'}</p>`; return; }
+  const ms = up.monitors, down = ms.filter(m => m.status === 'down').length, probs = ms.filter(m => npMonitorProblem(m)).length;
+  document.getElementById('nwsum').textContent = `${ms.length} devices · ${npPct(ms.filter(m => m.status === 'up').length / ms.length)} up now · ${down} down${probs > down ? ` · ${probs - down} more to check` : ''}`;
+  const ABBR = { Internet: 'WAN', Gateways: 'GW', Switches: 'SW', 'Access points': 'AP', Cameras: 'CAM', Printers: 'PRN', Other: 'OTH' };
+  const short = n => /client services/i.test(n) ? 'Service Center' : n.replace(/\s+(Post[- ]Acute.*|Health Care.*|Care Center|Convalescent.*|Rehabilitation|Rehab)$/i, '');
+  const groups = [...facs.filter(f => ms.some(m => m.facility === f.id)).map(f => ({ key: f.id, name: short(f.name), ms: ms.filter(m => m.facility === f.id) })),
+    ...[...new Set(ms.filter(m => !m.facility).map(m => m.group))].map(g => ({ key: 'g:' + g, name: g, ms: ms.filter(m => !m.facility && m.group === g) }))]
+    .sort((a, b) => a.name.localeCompare(b.name));
+  el.innerHTML = groups.map(g => { const dn = g.ms.filter(m => m.status === 'down'), d = dn.length, p = g.ms.filter(m => npMonitorProblem(m)).length;
+    return `<a class="nw-mt ${dn.some(npIsCritical) ? 'down' : d || p ? 'warn' : 'up'}" href="/ops/network/?f=${encodeURIComponent(g.key)}"><b>${npEsc(g.name)}</b><span>${d ? d + ' down' : p ? p + ' to check' : g.ms.length + ' up'}</span>
+      <span class="nw-mk">${npMonitorKinds(g.ms).map(k => `<span class="nw-mkl" title="${npEsc(k.kind)} · ${k.monitors.length}">${ABBR[k.kind] || k.kind}</span>${npHostMap(k.monitors, { size: 5, gap: 2, kgap: 2 })}`).join('')}</span></a>`; }).join('');
+})();
+(async () => {
+  const d = await npData('it_ops');
+  let edits = await npStoreGet('ops-debt');
+  document.getElementById('bnote').textContent = d.budget_note || '';
+  document.getElementById('hours').textContent = d.hours;
+  // Donut: one ring, a hairline gap between buckets, drawn from 12 o'clock
+  const R = 93, C = 2 * Math.PI * R, total = d.budget.reduce((n, b) => n + b.pct, 0) || 100;
+  let at = 0;
+  const donut = document.getElementById('donut');
+  donut.setAttribute('aria-label', 'Weekly hours: ' + d.budget.map(b => `${b.label} ${b.pct}%`).join(', '));
+  donut.innerHTML = d.budget.map((b, i) => { const len = b.pct / total * C, gap = Math.min(2, len / 2);
+    const seg = `<circle data-i="${i}" cx="110" cy="110" r="${R}" stroke="${b.c}" style="animation-delay:${i * 60}ms" stroke-dasharray="${(len - gap).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-at).toFixed(2)}" transform="rotate(-90 110 110)"${npTipAttr(`${b.label}: ${b.hrs} hr a week (${b.pct}%)`)}></circle>`;
+    at += len; return seg; }).join('');
+  document.getElementById('blegend').innerHTML = d.budget.map((b, i) => `<div class="op-li" data-i="${i}"><span class="op-sw" style="background:${b.c}"></span><span class="op-lb">${npEsc(b.label)}${b.tip ? npInfo(b.tip) : ''}</span><span class="op-pc">${b.pct}%</span><span class="op-hr">${b.hrs} hr</span></div>`).join('');
+  const hl = i => donut.querySelectorAll('circle').forEach(c => c.classList.toggle('dim', i != null && c.dataset.i !== String(i)));
+  document.querySelectorAll('.op-li').forEach(li => { li.onmouseenter = () => hl(li.dataset.i); li.onmouseleave = () => hl(null); });
+  donut.querySelectorAll('circle').forEach(c => { c.onmouseenter = () => hl(c.dataset.i); c.onmouseleave = () => hl(null); });
+  const pct = l => (d.budget.find(b => b.label === l) || {}).pct || 0;
+  document.getElementById('btake').textContent = `Projects get ${pct('Projects')}% of the week. Travel and meetings take ${pct('Travel') + pct('Meetings')}%.`;
+  // Four types: one stacked bar, then a row per type that opens it
+  const wc = w => `var(--wk-${String(w.id).replace(/[^a-z0-9-]/gi, '')}, ${w.c})`;
+  document.getElementById('wbar').innerHTML = d.work.map(w => `<i style="width:${w.pct}%;background:${wc(w)}"${npTipAttr(`${w.label}: ${w.pct}%`)}></i>`).join('');
+  document.getElementById('wbar').setAttribute('aria-label', 'Share of work: ' + d.work.map(w => `${w.label} ${w.pct}%`).join(', '));
+  document.getElementById('work').innerHTML = d.work.map(w => `<a class="op-type" href="/ops/work/?type=${encodeURIComponent(w.id)}">
+    <span class="op-dot" style="background:${wc(w)}"></span><span class="op-type-t"><b>${npEsc(w.label)}</b><small>${npEsc(w.desc)}</small></span>
+    <span class="op-pc">${w.pct}%</span><svg class="op-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></svg></a>`).join('');
+  document.getElementById('wnote').textContent = d.work_note || '';
+  let openDebt = null;
+  const drawDebt = () => {
+    const added = Object.entries(edits).filter(([k]) => k.startsWith('+')).map(([k, v]) => ({ ...v, key: k, mine: true }));
+    const RANK = { High: 0, Medium: 1, Low: 2 };
+    const rows = d.debt.concat(added).map(x => ({ ...x, status: (!x.mine && edits[x.item] && edits[x.item].status) || x.status }))
+      .sort((a, b) => (a.status === 'Done') - (b.status === 'Done') || (RANK[a.risk] ?? 3) - (RANK[b.risk] ?? 3));
+    const high = rows.filter(x => x.risk === 'High' && x.status !== 'Done').length, open = rows.filter(x => x.status !== 'Done').length;
+    document.getElementById('dsum').textContent = `${open} open · ${high} high risk`;
+    const RC = { High: 'r-high', Medium: 'r-med', Low: 'r-low' };
+    document.getElementById('debt').innerHTML = rows.map((x, i) => { const id = x.key || x.item, on = openDebt === id;
+      return `<div class="op-di ${x.status === 'Done' ? 'ops-done' : ''} ${on ? 'open' : ''}"><button type="button" class="op-dr" data-id="${npEsc(id)}" aria-expanded="${on}">
+        <span class="op-rd ${RC[x.risk] || 'r-low'}" title="${npEsc(x.risk)} risk"></span><span class="op-dt"><b>${npEsc(x.item)}</b><small>${npEsc(x.area)} · ${npEsc(x.status)}</small></span></button>
+        ${on ? `<div class="op-dx"><span class="op-risk ${RC[x.risk] || 'r-low'}">${npEsc(x.risk)} risk</span><span class="op-de">${npEsc(x.effort)}</span>
+          <select class="pol-in ops-st" data-item="${npEsc(x.item)}" ${x.mine ? `data-key="${npEsc(x.key)}"` : ''} aria-label="Status">${[...new Set([x.status, ...STATUSES])].map(o => `<option ${o === x.status ? 'selected' : ''}>${npEsc(o)}</option>`).join('')}</select></div>` : ''}</div>`; }).join('');
+    document.querySelectorAll('.op-dr').forEach(b => b.onclick = () => { openDebt = openDebt === b.dataset.id ? null : b.dataset.id; drawDebt(); });
+    document.querySelectorAll('.ops-st').forEach(sel => sel.onchange = async () => {
+      if (sel.dataset.key) edits[sel.dataset.key] = Object.assign({}, edits[sel.dataset.key], { status: sel.value });
+      else edits[sel.dataset.item] = { status: sel.value };
+      await npStorePut('ops-debt', edits); drawDebt(); });
+  };
+  drawDebt();
+  const df = document.getElementById('debtform');
+  document.getElementById('adddebt').onclick = () => { df.hidden = false; df.item.focus(); };
+  document.getElementById('debtcancel').onclick = () => { df.hidden = true; df.reset(); };
+  df.onsubmit = async e => { e.preventDefault();
+    const v = Object.fromEntries(new FormData(df)); v.added = npISO(new Date());
+    edits['+' + Date.now().toString(36)] = v; await npStorePut('ops-debt', edits); df.reset(); df.hidden = true; drawDebt(); };
+})();
+
+</script>
+</body>
+</html>

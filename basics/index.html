@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IT Basics · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="bx animate-2">
+        <div class="bx-list" id="listL"></div>
+        <div class="bx-chart v2-card"><svg viewBox="-110 0 900 680" id="chart" role="img" aria-label="IT basics scored out of 5"></svg>
+          <div class="bx-fw" id="fw"></div></div>
+        <div class="bx-list" id="listR"></div>
+      </div>
+      <p class="ops-take animate-3" id="take"></p>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('basics');
+
+document.getElementById('head').innerHTML = npHead({ title: 'IT Basics', desc: "How we're doing on the fundamentals." });
+const SCALE = ['#334155', '#1e3a8a', '#1d4ed8', '#2563eb', '#3b82f6', '#93c5fd'];
+const LEVELS = ['Initial', 'Repeatable', 'Defined', 'Managed', 'Optimizing'];
+const FW = {
+  cmmi: { name: 'CMMI levels', c: '#3b82f6', tip: 'The 1 to 5 scale itself (Initial, Repeatable, Defined, Managed, Optimizing) comes from CMMI, the maturity model ITIL 4 also uses. Slices fill to the score.' },
+  itil: { name: 'ITIL 4', c: '#f59e0b', tip: 'ITIL 4: the common playbook for running IT as a service. Used here for help desk, on-site support and documentation.' },
+  nist: { name: 'NIST CSF 2.0', c: '#14b8a6', tip: 'NIST Cybersecurity Framework 2.0: Identify, Protect, Detect, Respond, Recover. What HIPAA auditors and insurers expect to hear. Used for security and backups.' },
+  cis: { name: 'CIS Controls v8', c: '#a78bfa', tip: 'CIS Critical Security Controls v8: a prioritized, practical checklist. Used for devices, identity and network.' },
+};
+let areas = [], edits = {}, openId = null;
+const SIDE = matchMedia('(min-width: 1301px)'); SIDE.addEventListener('change', () => areas.length && draw());
+const rad = d => d * Math.PI / 180;
+function draw() {
+  const A = areas.map(a => ({ ...a, score: edits[a.id] && edits[a.id].score !== undefined ? +edits[a.id].score : a.score }));
+  const cx = 340, cy = 340, R = 210, inner = 54, n = A.length, step = 360 / n;
+  const pt = (a, r) => [cx + r * Math.cos(rad(a)), cy + r * Math.sin(rad(a))];
+  const wedge = (a0, a1, r) => { if (r <= inner) return '';
+    const [x0, y0] = pt(a0, inner), [x1, y1] = pt(a0, r), [x2, y2] = pt(a1, r), [x3, y3] = pt(a1, inner);
+    return `M${x0} ${y0} L${x1} ${y1} A${r} ${r} 0 0 1 ${x2} ${y2} L${x3} ${y3} A${inner} ${inner} 0 0 0 ${x0} ${y0} Z`; };
+  const avg = (A.reduce((t, a) => t + a.score, 0) / n).toFixed(1);
+  let svg = [1, 2, 3, 4, 5].map(k => `<circle cx="${cx}" cy="${cy}" r="${inner + (R - inner) * k / 5}" fill="none" stroke="var(--border)" stroke-width="1"/>`).join('');
+  A.forEach((a, i) => {
+    const a0 = -90 + i * step + 1, a1 = a0 + step - 2, mid = (a0 + a1) / 2, r = inner + (R - inner) * a.score / 5;
+    const [lx, ly] = pt(mid, R + 34), cos = Math.cos(rad(mid));
+    const anchor = Math.abs(cos) < 0.25 ? 'middle' : cos > 0 ? 'start' : 'end';
+    const rt = inner + (R - inner) * (a.target || 0) / 5, [tx0, ty0] = pt(a0, rt), [tx1, ty1] = pt(a1, rt);
+    svg += `<path d="${wedge(a0, a1, R)}" fill="var(--border)" opacity=".5"/><path d="${wedge(a0, a1, r)}" fill="${SCALE[a.score]}"><title>${npEsc(a.name)}: ${a.score}/5 (${LEVELS[a.score - 1] || '—'}), target ${a.target}</title></path>
+      ${a.target ? `<path d="M${tx0} ${ty0} A${rt} ${rt} 0 0 1 ${tx1} ${ty1}" fill="none" stroke="var(--text-primary)" stroke-width="2.5" stroke-dasharray="5 4" opacity=".75"/>` : ''}
+      <text x="${lx}" y="${ly - 2}" text-anchor="${anchor}" class="bx-l" style="fill:${(FW[a.fw] || FW.cmmi).c}">${npEsc(a.name)}</text><text x="${lx}" y="${ly + 15}" text-anchor="${anchor}" class="bx-s">${a.score} / 5</text>`;
+  });
+  svg += `<text x="${cx}" y="${cy + 6}" text-anchor="middle" class="bx-avg">${avg}</text><text x="${cx}" y="${cy + 26}" text-anchor="middle" class="bx-s">average</text>`;
+  const ch = document.getElementById('chart'), side = SIDE.matches;
+  // Wide screens: lists sit beside the chart, but the chart keeps its labels (tighter frame)
+  ch.setAttribute('viewBox', side ? '-60 64 800 556' : '-110 0 900 680');
+  ch.innerHTML = svg;
+  const item = a => `<div class="bx-item ${openId === a.id ? 'open' : ''}" data-area="${a.id}"><div class="bx-row" role="button" tabindex="0" aria-expanded="${openId === a.id}">
+      <div class="bx-name"><b>${npEsc(a.name)} <span class="bx-tag" style="--fw:${(FW[a.fw] || FW.cmmi).c}">${(FW[a.fw] || FW.cmmi).name}${a.fwRef ? ' · ' + npEsc(a.fwRef) : ''}</span></b><small>${npEsc(a.desc)}</small>${a.work ? `<span class="bx-work">↳ ${npEsc(a.work)}</span>` : '<span class="bx-work none">No linked project</span>'}</div>
+      <div class="bx-score"><button type="button" class="bx-btn" data-id="${a.id}" data-d="-1" aria-label="Lower ${npEsc(a.name)}">−</button>
+        <span class="bx-pips">${[1, 2, 3, 4, 5].map(k => `<i style="background:${k <= a.score ? SCALE[a.score] : 'var(--border)'}"></i>`).join('')}</span>
+        <b>${a.score}/5</b><button type="button" class="bx-btn" data-id="${a.id}" data-d="1" aria-label="Raise ${npEsc(a.name)}">+</button></div></div>
+      ${openId === a.id && a.levels ? `<div class="bx-levels">${a.levels.map((t, i) => `<div role="button" tabindex="0" data-set="${a.id}:${i + 1}" title="Set to ${i + 1}" class="bx-lv ${i + 1 === a.score ? 'now' : ''} ${i + 1 === a.target ? 'tgt' : ''} ${i + 1 < a.score ? 'done' : ''}">
+          <span class="bx-lv-n">${i + 1}</span><div><b>${LEVELS[i]}${i + 1 === a.score ? ' <span class="pill pending">Now</span>' : ''}${i + 1 === a.target ? ' <span class="pill closed">Target</span>' : ''}</b><p>${npEsc(t)}</p></div></div>`).join('')}
+        </div>` : openId !== a.id && a.levels && a.score < a.target ? `<p class="bx-next"><b>Next, ${LEVELS[a.score]}:</b> ${npEsc(a.levels[a.score])}</p>` : ''}</div>`;
+  // The chart runs clockwise from 12 o'clock: the first half sits on the right (top to bottom), the rest on the left (bottom to top)
+  const half = Math.ceil(n / 2);
+  document.getElementById('listR').innerHTML = A.slice(0, half).map(item).join('');
+  document.getElementById('listL').innerHTML = A.slice(half).reverse().map(item).join('');
+  const gap = A.filter(a => a.target && a.score < a.target).sort((x, y) => (y.target - y.score) - (x.target - x.score));
+  document.getElementById('take').textContent = gap.length ? `Below target: ${gap.map(a => `${a.name} (${a.score}→${a.target})`).join(', ')}.` : 'Every area at or above target.';
+  document.querySelectorAll('.bx-row').forEach(row => {
+    const toggle = e => { if (e.target.closest('.bx-btn')) return; const id = row.closest('.bx-item').dataset.area; openId = openId === id ? null : id; draw(); };
+    row.onclick = toggle; row.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(e); } };
+  });
+  document.querySelectorAll('[data-set]').forEach(el => { const go = async () => { const [id, v] = el.dataset.set.split(':'); edits[id] = { score: v }; await npStorePut('basics-scores', edits); draw(); };
+    el.onclick = go; el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }; });
+  document.querySelectorAll('.bx-btn').forEach(b => b.onclick = async () => {
+    const a = A.find(x => x.id === b.dataset.id), v = Math.max(0, Math.min(5, a.score + +b.dataset.d));
+    edits[a.id] = { score: String(v) }; await npStorePut('basics-scores', edits); draw();
+  });
+}
+document.getElementById('fw').innerHTML = Object.values(FW).map(f => `<span class="bx-fw-i"><i style="background:${f.c}"></i>${f.name}${npInfo(f.tip)}</span>`).join('')
+  + `<span class="bx-fw-i"><i class="dash"></i>Target${npInfo('Targets differ on purpose. Healthcare data puts security, backups and identity at a 4: someone owns it and checks it monthly. Most other areas are right at a 3. Every level up takes more of the team, more tooling, or outside help, so a 5 everywhere is the wrong goal.')}</span>`
+  + `<p class="note">Click an area to see its levels. Click a level to set it.</p>`;
+(async () => { areas = await npData('it_basics'); edits = await npStoreGet('basics-scores'); draw(); })();
+
+</script>
+</body>
+</html>

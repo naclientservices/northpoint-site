@@ -1,0 +1,57 @@
+/* Northpoint v2 — public landing + sign-in (NACS intranet front door) */
+@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap');
+
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { min-height: 100%; }
+body {
+  font-family: 'DM Sans', sans-serif; color: #f8fafc; background: #0b1324;
+  min-height: 100vh; display: flex; flex-direction: column; position: relative; overflow-x: hidden;
+}
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: -1;
+  background:
+    radial-gradient(1000px 600px at 88% -10%, rgba(59,130,246,0.38), rgba(59,130,246,0) 62%),
+    radial-gradient(900px 600px at 0% 105%, rgba(52,211,153,0.12), rgba(52,211,153,0) 60%),
+    #0b1324;
+}
+a { color: inherit; }
+
+.lp-top { display: flex; justify-content: space-between; align-items: center; height: 92px; padding: 0 64px; color: #e2e8f0; }
+.lp-brand { display: flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; text-decoration: none; }
+.lp-brand img { width: 34px; height: 34px; display: block; }
+.lp-signin-link { font-size: 14px; font-weight: 500; text-decoration: none; padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.18); transition: background .2s, border-color .2s; }
+.lp-signin-link:hover { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.3); }
+
+.lp-main { flex: 1; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 64px; align-items: center; padding: 24px 64px 64px; max-width: 1440px; width: 100%; margin: 0 auto; }
+
+.lp-eyebrow { display: flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #93c5fd; }
+.lp-eyebrow i { width: 32px; height: 1px; background: #93c5fd; }
+.lp-hero h1 { font-family: 'DM Serif Display', serif; font-weight: 400; font-size: clamp(44px, 6vw, 72px); line-height: 1.02; margin-top: 16px; letter-spacing: -0.01em; }
+.lp-hero p { font-size: 18px; line-height: 1.55; color: #cbd5e1; margin-top: 20px; max-width: 520px; }
+
+.lp-card { background: #ffffff; color: #0f172a; border-radius: 22px; padding: 36px; box-shadow: 0 24px 60px rgba(2,6,23,0.35); max-width: 440px; width: 100%; justify-self: end; animation: lp-up .5s ease both; }
+.lp-card h2 { font-family: 'DM Serif Display', serif; font-weight: 400; font-size: 30px; line-height: 1.1; }
+.lp-card .sub { color: #64748b; font-size: 15px; margin-top: 8px; line-height: 1.5; }
+.lp-google { margin-top: 28px; width: 100%; min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 12px; border-radius: 12px; border: 1px solid #e2e8f0; background: #ffffff; color: #0f172a; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; transition: border-color .2s, box-shadow .2s, transform .15s; }
+.lp-google:hover { border-color: #94a3b8; box-shadow: 0 6px 18px rgba(15,23,42,0.08); }
+.lp-google:active { transform: translateY(1px); }
+.lp-google:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+.lp-google svg { width: 20px; height: 20px; }
+.lp-fine { margin-top: 20px; font-size: 13px; color: #64748b; line-height: 1.5; }
+.lp-fine b { color: #0f172a; font-weight: 600; }
+.lp-sample { margin-top: 18px; padding: 10px 12px; border-radius: 10px; background: #fef3c7; color: #92400e; font-size: 12.5px; line-height: 1.45; }
+.lp-msg { margin-top: 12px; font-size: 13px; color: #b91c1c; min-height: 1em; }
+
+.lp-foot { padding: 24px 64px 32px; font-size: 12.5px; color: #64748b; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.lp-foot a { color: #94a3b8; text-decoration: none; }
+.lp-foot a:hover { color: #e2e8f0; }
+
+@keyframes lp-up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .lp-card { animation: none; } }
+
+@media (max-width: 900px) {
+  .lp-top { padding: 0 24px; height: 76px; }
+  .lp-main { grid-template-columns: 1fr; padding: 16px 24px 48px; gap: 36px; }
+  .lp-card { justify-self: stretch; max-width: none; padding: 28px; }
+  .lp-foot { padding: 20px 24px 28px; }
+}

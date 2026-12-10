@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hardware · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="v2-grid animate-2" id="cards" style="margin-bottom:28px"></div>
+      <div id="t"></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('hardware');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Hardware', desc: 'Every managed device.' });
+(async () => {
+  const rows = await npData('hardware');
+  const fname = await npFacilityName();
+  const card = (h, big, sub = '') => `<div class="v2-card accent"><h3>${h}</h3><div class="big">${big}</div><div class="sub">${sub}</div></div>`;
+  document.getElementById('cards').innerHTML = card('Devices', rows.length) + card('Online now', rows.filter(r => r.online === true).length, rows.length ? Math.round(100 * rows.filter(r => r.online === true).length / rows.length) + '% of fleet' : '') + card('Windows 11', rows.filter(r => /windows 11/i.test(r.os || '')).length, 'ready for 2026') + (rows.some(r => r.last_seen && npDaysAgo(r.last_seen) >= 180) ? card('Quiet 6+ months', rows.filter(r => r.last_seen && npDaysAgo(r.last_seen) >= 180).length, 'candidates to retire') : '');
+  npTable(document.getElementById('t'), rows, [{key:'online',label:'',render:r=>npStatusDot(r.online===undefined?null:{state:r.online?'up':'down'})},{key:'asset',label:'Device'},{key:'type',label:'Type'},{key:'model',label:'Model'},{key:'os',label:'OS'},{key:'purchased',label:'Purchased',render:r=>r.apple&&r.apple.purchased?npEsc(new Date(r.apple.purchased+'T00:00').toLocaleDateString('en-US',{month:'short',year:'numeric'})):'—'},{key:'facility_id',label:'Facility',render:r=>r.facility_id?`<a href="/facilities/facility.html?id=${r.facility_id}">${npEsc(fname(r.facility_id))}</a>`:'<span class="note">Unassigned</span>'},{key:'last_seen',label:'Last seen',render:r=>npAgo(r.last_seen)}]);
+})();
+
+</script>
+</body>
+</html>

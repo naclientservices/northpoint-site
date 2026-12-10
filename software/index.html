@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software Assets · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="pol-switch animate-1"><a href="/software/" class="on" aria-current="page">Inventory</a><a href="/software/data-access/">Data access audit</a></div>
+      <div class="v2-grid animate-2" id="cards" style="margin-bottom:20px"></div>
+      <div class="pol-bar animate-2">
+        <div class="toolbar" style="margin:0;flex:1"><input type="search" id="q" placeholder="Search software…" aria-label="Search software"></div>
+        <div class="pol-actions"><span class="note" id="saved" role="status"></span>
+          <button type="button" class="pol-btn" id="export">Export to Excel</button>
+          <button type="button" class="pol-btn primary" id="add">+ Add software</button></div>
+      </div>
+      <form class="sw-form" id="addform" hidden>
+        <input name="name" placeholder="Software name" required aria-label="Software name">
+        <input name="vendor" placeholder="Vendor" aria-label="Vendor">
+        <input name="category" placeholder="Category" aria-label="Category">
+        <input name="owner" placeholder="Owner / custodian" aria-label="Owner">
+        <select name="status" aria-label="Status"><option>In service</option><option>Under Review</option><option>Upcoming Renewal</option><option>Unknown</option><option>Archived</option></select>
+        <input name="used_at" placeholder="Used at (All, NACS, a facility…)" aria-label="Used at">
+        <input name="monthly" type="number" min="0" step="1" placeholder="Monthly $" aria-label="Monthly cost">
+        <input name="renewal" type="date" aria-label="Renewal date">
+        <input name="notes" placeholder="Notes" aria-label="Notes" class="wide">
+        <div class="sw-form-actions"><span class="sw-form-title" id="formtitle"></span><button type="submit" class="pol-btn primary" id="submitbtn">Add</button><button type="button" class="pol-btn" id="cancel">Cancel</button></div>
+      </form>
+      <div id="t"></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('software');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Software Assets', desc: 'What we run, and who owns it.' });
+let base = [], added = { items: [] }, edits = {}, q = '', staffNames = [], removedSet = new Set(), editing = null;
+const EDITABLE = ['category', 'owner', 'vendor', 'status', 'used_at', 'monthly', 'renewal', 'notes'];
+// One row per app. Owner = one accountable person (edited here); everyone else listed is a user.
+function merged() {
+  const all = base.concat(added.items.map(x => ({ ...x, mine: true })));
+  const by = {};
+  all.forEach(r => {
+    const k = r.name.trim().toLowerCase(), m = by[k] || (by[k] = { name: r.name, people: new Set(), used: new Set(), vendors: new Set(), cats: new Set(), statuses: [], monthly: 0, renewal: null, mine: false, notes: [] });
+    String(r.owner || '').split(',').map(x => x.trim()).filter(x => x && !/needs owner/i.test(x)).forEach(x => m.people.add(x));
+    if (r.used_at && r.used_at !== 'TBD') m.used.add(r.used_at);
+    if (r.vendor) m.vendors.add(r.vendor); if (r.category) m.cats.add(r.category);
+    if (r.status) m.statuses.push(r.status); m.monthly += Number(r.monthly) || 0;
+    if (r.renewal && (!m.renewal || r.renewal < m.renewal)) m.renewal = r.renewal;
+    if (r.notes) m.notes.push(r.notes); if (r.mine) m.mine = true;
+  });
+  const pick = st => st.includes('In service') ? 'In service' : st.includes('Historical') ? 'Historical' : (st.filter(x => !/renewal/i.test(x))[0] || st[0] || '');
+  return Object.values(by).map(m => {
+    const people = [...m.people], e = edits[m.name.toLowerCase()] || {};
+    let owner = e.owner !== undefined ? e.owner : (people.length === 1 ? people[0] : '');
+    if (npIsRemoved(removedSet, owner)) owner = '';
+    const r = { name: m.name, owner, users: people.filter(p => p !== owner).join(', '), used_at: [...m.used].join(', '), vendor: [...m.vendors].join(', '),
+      category: [...m.cats].join(', '), status: pick(m.statuses), monthly: m.monthly, renewal: m.renewal, mine: m.mine, notes: m.notes.join(' · ') };
+    EDITABLE.forEach(f => { if (e[f] !== undefined && f !== 'owner') r[f] = f === 'monthly' ? Number(e[f]) || 0 : e[f]; });
+    if (e.name) r.display = e.name;
+    r.rn = npRenewalStatus(r);
+    return r;
+  }).sort((a, b) => a.name.localeCompare(b.name));
+}
+async function save() {
+  document.getElementById('saved').textContent = 'Saving…';
+  try { const r = await fetch('/api/software-added', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(added) });
+    document.getElementById('saved').textContent = r.ok ? 'Saved' : "Couldn't save"; } catch { document.getElementById('saved').textContent = "Couldn't save"; }
+}
+function editOwner(btn) {
+  const name = btn.dataset.app, cur = btn.dataset.cur || '';
+  btn.outerHTML = `<input class="own-input" list="np-people" value="${npEsc(cur)}" data-app="${npEsc(name)}" aria-label="Owner of ${npEsc(name)}" placeholder="Type a name…">`;
+  const inp = document.querySelector(`.own-input[data-app="${CSS.escape(name)}"]`);
+  inp.focus(); inp.select();
+  const done = async commit => {
+    if (commit) { edits[name.toLowerCase()] = { owner: inp.value.trim() }; document.getElementById('saved').textContent = (await npStorePut('software-edits', edits)) ? 'Saved' : "Couldn't save"; }
+    draw();
+  };
+  inp.onkeydown = e => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
+  inp.onblur = () => done(true);
+}
+function draw() {
+  const rows = merged().filter(r => !q || JSON.stringify(r).toLowerCase().includes(q));
+  const all = merged();
+  const card = (h, big, sub = '') => `<div class="v2-card accent"><h3>${h}</h3><div class="big">${big}</div><div class="sub">${sub}</div></div>`;
+  document.getElementById('cards').innerHTML =
+    card('Applications' + npInfo('One row per application. Where the same app was listed by several departments, those rows are merged into one.'), all.length, `${base.length + added.items.length - all.length} duplicate rows merged`) +
+    card('In service' + npInfo('In use today and supported. Excludes Historical (old systems kept only for their records), Archived (retired), Under Review, and Unknown.'), all.filter(r => r.status === 'In service').length) +
+    card('Need an owner' + npInfo('Every app needs one accountable owner: the person who approves access, answers for renewals, and verifies the data access audit. Click an owner cell to set one.'), all.filter(r => !r.owner).length) +
+    card('Renewal passed' + npInfo('The renewal date on file is in the past. Either it renewed and the date needs updating, or it lapsed.'), all.filter(r => r.rn && r.rn.k === 'past').length, 'confirm and update');
+  npTable(document.getElementById('t'), rows, [
+    { key: 'name', label: 'Application', render: r => `${npEsc(r.display || r.name)}${r.mine ? ' <span class="pill pending">Added</span>' : ''}${edits[r.name.toLowerCase()] && Object.keys(edits[r.name.toLowerCase()]).some(k => k !== 'owner') ? ' <span class="pill closed"' + npTipAttr('Edited here' + (edits[r.name.toLowerCase()].edited ? ' on ' + edits[r.name.toLowerCase()].edited : '') + '. The original inventory is unchanged underneath.') + '>Edited</span>' : ''}` },
+    { key: 'category', label: 'Category' },
+    { key: 'owner', label: 'Owner', render: r => `<button type="button" class="own-edit" data-app="${npEsc(r.name)}" data-cur="${npEsc(r.owner)}">${r.owner ? npEsc(r.owner) : '<span class="own-missing">Needs owner</span>'}<span class="pen">Edit</span></button>` },
+    { key: 'users', label: 'Also used by', render: r => r.users ? `<span class="note">${npEsc(r.users)}</span>` : '' },
+    { key: 'vendor', label: 'Vendor' },
+    { key: 'status', label: 'Status', render: r => r.rn && r.rn.k !== 'ok' ? `<span class="rn-${r.rn.k}">${npEsc(r.rn.t)}</span>` : npEsc(r.status) },
+    { key: 'used_at', label: 'Used at' },
+    { key: 'monthly', label: 'Monthly', render: r => r.monthly ? '$' + r.monthly.toLocaleString() : '—' },
+    { key: 'renewal', label: 'Renewal', render: r => r.renewal ? `${npEsc(r.renewal)} <span class="note">· ${npAgo(r.renewal)}</span>` : '—' },
+    { key: '_edit', label: '', render: r => `<button type="button" class="sw-edit" data-edit="${npEsc(r.name)}" aria-label="Edit ${npEsc(r.name)}">Edit</button>` },
+  ], { search: false });
+  document.querySelectorAll('.sw-edit').forEach(b => b.onclick = () => openEdit(b.dataset.edit));
+  document.querySelectorAll('.own-edit').forEach(b => b.onclick = () => editOwner(b));
+}
+document.getElementById('q').oninput = e => { q = e.target.value.toLowerCase(); draw(); };
+const form = document.getElementById('addform');
+function setMode(name) {
+  editing = name;
+  document.getElementById('formtitle').textContent = name ? 'Editing ' + name : '';
+  document.getElementById('submitbtn').textContent = name ? 'Save changes' : 'Add';
+  form.name.readOnly = !!name;
+}
+function openEdit(name) {
+  const r = merged().find(x => x.name === name); if (!r) return;
+  setMode(name); form.hidden = false;
+  form.name.value = r.name;
+  EDITABLE.forEach(f => { if (form[f]) form[f].value = r[f] == null ? '' : (f === 'monthly' && !r[f] ? '' : r[f]); });
+  if (form.status && ![...form.status.options].some(o => o.value === r.status) && r.status) form.status.add(new Option(r.status, r.status, true, true));
+  form.scrollIntoView({ block: 'center', behavior: 'smooth' }); form.category.focus();
+}
+document.getElementById('add').onclick = () => { setMode(null); form.reset(); form.hidden = false; form.name.focus(); };
+document.getElementById('cancel').onclick = () => { form.hidden = true; form.reset(); setMode(null); };
+form.onsubmit = async e => {
+  e.preventDefault();
+  if (editing) {
+    const v = Object.fromEntries(new FormData(form)), k = editing.toLowerCase(), cur = merged().find(x => x.name === editing) || {}, out = Object.assign({}, edits[k]);
+    EDITABLE.forEach(f => { const nv = (v[f] ?? '').trim(), ov = cur[f] == null ? '' : String(f === 'monthly' && !cur[f] ? '' : cur[f]); if (nv !== ov) out[f] = nv; });
+    out.edited = npISO(new Date());
+    edits[k] = out; form.reset(); form.hidden = true; setMode(null);
+    document.getElementById('saved').textContent = (await npStorePut('software-edits', edits)) ? 'Saved' : "Couldn't save";
+    draw(); return;
+  }
+  const it = Object.fromEntries(new FormData(form)); it.added = npISO(new Date());
+  added.items.push(it); form.reset(); form.hidden = true; save(); draw();
+};
+document.getElementById('export').onclick = () => {
+  const head = ['Application', 'Category', 'Owner', 'Also used by', 'Vendor', 'Status', 'Used at', 'Monthly cost', 'Renewal', 'Notes'];
+  const qv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = merged().map(r => [r.name, r.category, r.owner, r.users, r.vendor, r.rn && r.rn.k !== 'ok' ? r.rn.t : r.status, r.used_at, r.monthly || '', r.renewal || '', r.notes].map(qv).join(','));
+  const blob = new Blob(['\uFEFF' + [head.map(qv).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `NACS Software Inventory ${npISO(new Date())}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+(async () => {
+  base = await npData('software');
+  try { const r = await fetch('/api/software-added'); if (r.ok) added = Object.assign(added, await r.json()); } catch {}
+  added.items = added.items || [];
+  edits = await npStoreGet('software-edits');
+  removedSet = await npRemovedSet();
+  staffNames = [...new Set((await npData('it_staff')).map(x => x.name).concat(base.flatMap(r => String(r.owner || '').split(',').map(x => x.trim())).filter(x => x && !/needs owner/i.test(x))))].sort();
+  document.body.insertAdjacentHTML('beforeend', `<datalist id="np-people">${staffNames.map(n => `<option value="${npEsc(n)}">`).join('')}</datalist>`);
+  draw();
+})();
+
+</script>
+</body>
+</html>

@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network health · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div id="nw-off"></div>
+      <div class="nw3" id="nw3" hidden>
+        <div class="nw3-meter animate-2" id="nw-meter"></div>
+        <div class="nw3-panes animate-3" id="nw-panes">
+          <section class="nw3-pane nw3-left" aria-labelledby="nw-left-h"><header class="nw3-ph"><h2 id="nw-left-h">Fleet</h2><span class="nw3-meta" id="nw-left-meta"></span></header><div class="nw3-scroll" id="nw-fleet"></div></section>
+          <section class="nw3-pane nw3-right" id="nw-right" aria-label="Detail"></section>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('ops');
+
+npCrumbs([{ label: 'IT Operations', href: '/ops/' }, { label: 'Network health' }]);
+document.body.classList.add('nw3-page');
+const qs = new URLSearchParams(location.search);
+const S = { f: qs.get('f'), open: qs.get('d') ? Number(qs.get('d')) : null, kind: null, q: '', range: 'now' };
+try { const r = localStorage.getItem('np-nw-range'); if (['now', '7', '30'].includes(r)) S.range = r; } catch {}
+document.getElementById('head').innerHTML = npHead({ title: 'Network health', desc: 'Every device Uptime Kuma watches, by facility.', eyebrow: 'All facilities',
+  toggles: [{ id: 'range', label: 'Range', options: [{ value: 'now', label: 'Now' }, { value: '7', label: 'Week' }, { value: '30', label: 'Month' }], value: S.range, store: 'np-nw-range',
+    onChange: v => { S.range = v; S.open = null; S.kind = null; load(); } }] });
+// Search lives next to the range toggle
+document.getElementById('np-ph-tools').insertAdjacentHTML('afterbegin', `<label class="nw3-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+  <input id="nw-q" type="search" placeholder="Search name or IP" autocomplete="off" spellcheck="false" aria-label="Search devices by name or IP"><kbd>/</kbd></label>`);
+
+const short = n => /client services/i.test(n) ? 'Service Center' : n.replace(/\s+(Post[- ]Acute.*|Health Care.*|Care Center|Convalescent.*|Rehabilitation|Rehab)$/i, '');
+const LEAVES = ['Access points', 'Cameras', 'Printers', 'Other'];
+const mono = (t, cls = '') => `<span class="nw3-mono ${cls}">${t}</span>`;
+const stateOf = ms => { const dn = ms.filter(m => m.status === 'down'), d = dn.length, w = ms.filter(m => m.status !== 'down' && npMonitorProblem(m)).length;
+  return { c: dn.some(npIsCritical) ? 'down' : d || w ? 'warn' : 'up', d, w, txt: d ? `${d} down` : w ? `${w} to check` : 'all up' }; };
+const issue = m => { const p = npMonitorProblem(m); if (!p) return null;
+  return p.rank <= 1 ? { lab: 'Down', val: npSinceTxt(m.since), c: 'down' } : p.rank === 2 ? { lab: 'Flapping', val: `${m.drops7} drops`, c: 'warn' }
+    : p.rank === 3 ? { lab: 'Degraded', val: npPct(m.up7), c: 'warn' } : { lab: 'Retrying', val: '', c: 'warn' }; };
+const dur = ms => { const m = Math.max(1, Math.round(ms / 60000)); if (m < 60) return m + 'm'; const h = Math.floor(m / 60); if (h < 48) return `${h}h ${String(m % 60).padStart(2, '0')}m`; return `${Math.floor(h / 24)}d ${h % 24}h`; };
+const when = t => { const d = new Date(t), today = new Date().toDateString() === d.toDateString();
+  return (today ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' ') + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); };
+const day = t => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const upCls = u => u == null ? 'none' : u >= 0.999 ? 'up' : u >= 0.99 ? 'warn' : 'down';
+const norm = t => String(t).toLowerCase();
+const narrow = () => innerWidth < 1100;
+
+let facs = [], up = null, hist = null, sites = [], byId = {}, siteOf = {};
+const $ = id => document.getElementById(id);
+
+function model() {
+  const ms = up.monitors; sites = []; byId = {}; siteOf = {};
+  facs.filter(f => ms.some(m => m.facility === f.id)).sort((a, b) => short(a.name).localeCompare(short(b.name)))
+    .forEach(f => sites.push({ key: f.id, name: short(f.name), num: f.id, ms: ms.filter(m => m.facility === f.id) }));
+  [...new Set(ms.filter(m => !m.facility).map(m => m.group))].sort().forEach(g => sites.push({ key: 'g:' + g, name: g, ms: ms.filter(m => !m.facility && m.group === g) }));
+  sites.forEach(s => s.ms.forEach(m => { byId[m.id] = m; siteOf[m.id] = s; }));
+  if (S.f && !sites.some(s => s.key === S.f)) S.f = null;
+  if (S.open && !byId[S.open]) S.open = null;
+}
+const matches = m => S.q && (norm(m.name).includes(S.q) || norm(m.group).includes(S.q));
+
+// ── Meter: one instrument line
+function meter() {
+  const cell = (lab, val, sub = '', cls = '') => `<div class="nw3-m"><span class="nw3-ml">${lab}</span>${mono(val, 'nw3-mv ' + cls)}${sub ? `<span class="nw3-ms">${sub}</span>` : ''}</div>`;
+  const ms = up.monitors;
+  if (S.range === 'now') {
+    const upN = ms.filter(m => m.status === 'up').length, down = ms.filter(m => m.status === 'down'), crit = down.filter(m => NP_CRITICAL.includes(npMonitorKind(m)));
+    const probs = ms.filter(m => npMonitorProblem(m)).length;
+    $('nw-meter').innerHTML = cell('Devices', ms.length, `${sites.length} sites`) +
+      cell('Up now', npPct(upN / ms.length), `<span class="nw3-bar"><i style="width:${(upN / ms.length * 100).toFixed(2)}%"></i></span>`) +
+      cell('Down', down.length, down.length ? `${crit.length} critical` : 'none', down.length ? 'down' : '') +
+      cell('Need a look' + npInfo('Down now, dropped 3+ times this week, or up less than 99% of the week. Kuma group monitors are left out: they only repeat what their devices say.'), probs, '', probs ? 'warn' : '') +
+      cell('Last check', new Date(up.checked).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), lastSub(), up.refreshError || age() > 180e3 ? 'warn' : '');
+    return;
+  }
+  let cov = 0, dn = 0; Object.values(hist.sites).forEach(r => r.forEach(c => { if (c) { cov += c.cov; dn += c.cov * (1 - c.up); } }));
+  const ongoing = hist.outages.filter(o => !o.end).length, total = hist.outages.reduce((a, o) => a + o.ms, 0);
+  const since = new Date(hist.historySince), partial = hist.historySince > hist.starts[0];
+  $('nw-meter').innerHTML = cell('Devices', ms.length, `${sites.length} sites`) +
+    cell(S.range === '7' ? 'Uptime, 7 days' : 'Uptime, 30 days', cov ? npPct(1 - dn / cov) : '—', '', cov && dn / cov > 0.01 ? 'down' : '') +
+    cell('Outages', hist.outages.length, ongoing ? `${ongoing} ongoing` : '', ongoing ? 'down' : '') +
+    cell('Downtime', total ? dur(total) : '0m', 'all devices') +
+    cell('History since', day(since), partial ? 'range is partial' : 'covers the range', partial ? 'warn' : '');
+}
+
+// The real age of the data, never disguised
+const age = () => Date.now() - Date.parse(up.checked);
+const lastSub = () => up.refreshError ? '<span class="down">Kuma unreachable</span>' : age() > 180e3 ? `<span class="warn">${npSinceTxt(Date.parse(up.checked))} old</span>` : '<span class="nw3-live"></span>every minute';
+
+// ── Fleet: one row per site
+function fleet() {
+  const el = $('nw-fleet');
+  el.classList.toggle('q', !!S.q);
+  if (S.range === 'now') {
+    $('nw-left-meta').innerHTML = mono(`${sites.length} sites`);
+    el.innerHTML = sites.map(s => { const st = stateOf(s.ms), hit = S.q && s.ms.some(matches);
+      return `<button type="button" class="nw3-site ${s.key === S.f ? 'on' : ''} ${S.q && !hit ? 'dim' : ''}" data-f="${npEsc(s.key)}">
+        <span class="nw3-dot ${st.c}"></span><span class="nw3-sn">${npEsc(s.name)}${s.num ? `<small>#${s.num}</small>` : ''}</span>
+        ${mono(s.ms.length, 'nw3-sc')}<span class="nw3-ss ${st.c}">${st.txt}</span>
+        ${npHostMap(s.ms, { hit: S.q ? matches : null, ids: true })}</button>`; }).join('');
+    npPaintHosts(el);
+    return;
+  }
+  const n = hist.days;
+  $('nw-left-meta').innerHTML = mono(`${n} days`);
+  el.innerHTML = `<div class="nw3-days"><span></span><span></span><span></span><span></span><span class="nw3-dl" style="--n:${n}">${hist.starts.map((t, i) => `<i>${i === 0 || i === n - 1 ? day(t) : n === 30 && i % 7 === 0 && i < n - 4 ? new Date(t).getDate() : ''}</i>`).join('')}</span></div>` +
+    sites.map(s => { const row = hist.sites[s.key] || [], c = row.filter(Boolean), cov = c.reduce((a, x) => a + x.cov, 0), u = cov ? c.reduce((a, x) => a + x.up * x.cov, 0) / cov : null;
+      return `<button type="button" class="nw3-site h ${s.key === S.f ? 'on' : ''}" data-f="${npEsc(s.key)}">
+        <span class="nw3-dot ${upCls(u) === 'none' ? 'idle' : upCls(u)}"></span><span class="nw3-sn">${npEsc(s.name)}${s.num ? `<small>#${s.num}</small>` : ''}</span>
+        ${mono(u == null ? '—' : npPct(u), 'nw3-sc ' + (u != null && u < 0.99 ? 'down' : ''))}<span></span>
+        <span class="nw3-strip" style="--n:${n}">${hist.starts.map((t, i) => { const x = row[i]; return `<i class="${upCls(x ? x.up : null)}" title="${day(t)} · ${x ? npPct(x.up) : 'no history'}"></i>`; }).join('')}</span></button>`; }).join('');
+}
+
+// ── Right pane
+const devRow = (m, { site = false } = {}) => { const i = issue(m), open = S.open === m.id;
+  return `<div class="nw3-row ${i ? 'prob ' + i.c : ''} ${open ? 'open' : ''}" data-id="${m.id}" role="row" tabindex="0" aria-expanded="${open}">
+    <span class="nw3-dot ${i ? i.c : m.status === 'up' ? 'up' : m.status === 'maintenance' ? 'idle' : 'warn'}"></span>
+    ${mono(npEsc(m.name), 'nw3-n')}<span class="nw3-k">${site ? npEsc(siteOf[m.id].name) : npMonitorKind(m)}</span>${npBeats(m.beats)}
+    ${mono(npEsc(npUpFor(m).replace(/^(Up|Down) /, '')), 'nw3-r ' + (m.status === 'down' ? 'down' : ''))}${mono(m.up7 != null ? npPct(m.up7) : '—', 'nw3-r')}${mono(m.drops7 || '—', 'nw3-r ' + (m.drops7 >= 3 ? 'warn' : ''))}</div>
+    ${open ? inspector(m) : ''}`; };
+const tableHead = (second = 'Type') => `<div class="nw3-row nw3-hd" role="row"><span></span><span>Device</span><span>${second}</span><span>Last 40 checks</span><span class="r">For</span><span class="r">7 days</span><span class="r">Drops</span></div>`;
+
+function inspector(m) {
+  const fact = (l, v) => `<dt>${l}</dt><dd>${v}</dd>`;
+  return `<div class="nw3-insp" id="nw-insp">
+    <dl>${fact('Status', `<span class="nw3-mono ${m.status === 'down' ? 'down' : m.status === 'up' ? '' : 'warn'}">${npEsc(npUpFor(m))}</span>`)}
+      ${m.msg ? fact('Message', mono(npEsc(m.msg))) : ''}${fact('Ping', mono(m.ping != null ? Math.round(m.ping) + ' ms' : '—'))}
+      ${fact('Kuma 24h', mono(m.uptime24 != null ? npPct(m.uptime24) : '—'))}${fact('7 days', mono(m.up7 != null ? npPct(m.up7) : '—'))}${fact('Drops, 7d', mono(m.drops7 || 0))}
+      ${fact('Group', npEsc(m.group))}${fact('Type', npMonitorKind(m))}</dl>
+    <div class="nw3-ib"><span class="nw3-il">Last 40 checks</span><span class="nw3-big">${npBeats(m.beats, { w: 5, gap: 2, h: 24 })}</span>
+      <span class="nw3-il">Changes</span><ol class="nw3-tl" id="nw-tl"><li class="muted only">Loading…</li></ol></div></div>`;
+}
+async function loadTimeline(id) {
+  const el = $('nw-tl'); if (!el) return;
+  let d; try { d = await (await fetch('/api/uptime/events?id=' + encodeURIComponent(id), { cache: 'no-store' })).json(); } catch { el.innerHTML = '<li class="muted only">Could not load history.</li>'; return; }
+  if (S.open !== id || !$('nw-tl')) return;
+  $('nw-tl').innerHTML = !d.tracked ? '<li class="muted only">Not tracked yet.</li>'
+    : (d.events.length ? d.events.slice(0, 12).map(e => `<li><span class="nw3-dot ${e.to === 'down' ? 'down' : e.to === 'up' ? 'up' : 'warn'}"></span>${mono(when(e.t), 't')}<span>${e.to === 'down' ? 'Went down' : e.to === 'up' ? 'Back up' : e.to === 'pending' ? 'Not answering' : npEsc(e.to)}</span></li>`).join('') : '')
+      + `<li class="muted"><span></span>${mono(when(d.first), 't')}<span>Watching since</span></li>`;
+}
+
+function right() {
+  const el = $('nw-right');
+  // Search results, across every site
+  if (S.q) {
+    const hits = up.monitors.filter(matches).sort((a, b) => (npMonitorProblem(a) ? 0 : 1) - (npMonitorProblem(b) ? 0 : 1) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    el.innerHTML = `<header class="nw3-ph sticky"><h2>Results</h2><span class="nw3-meta">${mono(hits.length)}<button type="button" class="nw3-x" data-act="clearq">Clear</button></span></header>
+      <div class="nw3-scroll" id="nw-rs"><div class="nw3-table search" role="table">${hits.length ? tableHead('Site') + hits.slice(0, 120).map(m => devRow(m, { site: true })).join('') : '<p class="nw3-empty">No device matches.</p>'}</div></div>`;
+    return;
+  }
+  const s = sites.find(x => x.key === S.f);
+  if (S.range !== 'now') return rightHist(el, s);
+  if (!s) {
+    const probs = up.monitors.map(m => ({ m, p: npMonitorProblem(m) })).filter(x => x.p).sort((a, b) => a.p.rank - b.p.rank || a.m.name.localeCompare(b.m.name, undefined, { numeric: true }));
+    el.innerHTML = `<header class="nw3-ph"><h2>Needs a look</h2><span class="nw3-meta">${mono(probs.length ? probs.length + ' open' : '')}</span></header>
+      <div class="nw3-scroll" id="nw-rs">${probs.length ? probs.map(({ m }) => { const i = issue(m);
+        return `<button type="button" class="nw3-inc ${i.c}" data-f="${npEsc(siteOf[m.id].key)}" data-id="${m.id}">
+          <span class="nw3-dot ${i.c}"></span>${mono(npEsc(m.name), 'nw3-n')}<span class="nw3-k">${npEsc(siteOf[m.id].name)} · ${npMonitorKind(m)}</span>
+          ${npBeats(m.beats)}<span class="nw3-lab ${i.c}">${i.lab}</span>${mono(i.val, 'nw3-r')}</button>`; }).join('')
+        : '<p class="nw3-empty"><span class="nw3-dot up"></span>Nothing needs a look.</p>'}
+        <p class="nw3-hint">Pick a site on the left, or press ${mono('/')} to find a device.</p></div>`;
+    return;
+  }
+  const st = stateOf(s.ms), kinds = npMonitorKinds(s.ms), by = Object.fromEntries(kinds.map(k => [k.kind, k]));
+  if (S.kind && !by[S.kind]) S.kind = null;
+  const list = (S.kind ? by[S.kind].monitors : s.ms).slice()
+    .sort((a, b) => (npMonitorProblem(a) ? 0 : 1) - (npMonitorProblem(b) ? 0 : 1) || NP_KINDS.indexOf(npMonitorKind(a)) - NP_KINDS.indexOf(npMonitorKind(b)) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  el.innerHTML = `<div class="nw3-scroll" id="nw-rs">
+    <header class="nw3-sh sticky"><button type="button" class="nw3-back" data-act="back" aria-label="All sites">←</button>
+      <div class="nw3-st"><h2>${npEsc(s.name)}</h2>${mono([s.num ? '#' + s.num : '', s.ms.length + ' devices', `<span class="${st.c}">${st.txt}</span>`].filter(Boolean).join(' · '), 'nw3-sm')}</div>
+      ${s.num ? `<a class="nw3-go" href="/facilities/facility.html?id=${s.num}">Facility <span aria-hidden="true">→</span></a>` : ''}<button type="button" class="nw3-x" data-act="close" aria-label="Close site">×</button></header>
+    <div class="nw3-topo">${topo(s, by, st)}</div>
+    <div class="nw3-table" role="table"><div class="nw3-th sticky2"><span>${S.kind ? npEsc(S.kind) : 'All devices'} ${mono(list.length)}</span>${S.kind ? '<button type="button" class="nw3-x" data-act="kind">Show all</button>' : ''}</div>
+      ${tableHead()}${list.map(m => devRow(m)).join('')}</div></div>`;
+}
+
+// Topology, inferred from device kind: site, then gateways, then switches, then the rest
+function topo(s, by, st) {
+  const W = Math.max(560, Math.min(900, ($('nw-right').clientWidth || 708) - 28)), NW = 142, NH = 42, P = 48;
+  const cols = [[{ id: 'site' }], ['Internet', 'Gateways'].filter(k => by[k]).map(k => ({ id: k })), ['Switches'].filter(k => by[k]).map(k => ({ id: k })), LEAVES.filter(k => by[k]).map(k => ({ id: k }))].filter(c => c.length);
+  const H = Math.max(...cols.map(c => c.length)) * P - (P - NH) + 20;
+  cols.forEach((c, i) => { const x = cols.length === 1 ? 0 : i * (W - NW) / (cols.length - 1), top = (H - (c.length * P - (P - NH))) / 2; c.forEach((n, j) => Object.assign(n, { x, y: top + j * P })); });
+  const ns = n => n.id === 'site' ? st : stateOf(by[n.id].monitors);
+  const edges = []; cols.slice(1).forEach((c, i) => c.forEach(to => cols[i].forEach(from => edges.push({ from, to }))));
+  const path = (a, b) => { const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2, mx = (x1 + x2) / 2; return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`; };
+  const node = n => { const x = ns(n), k = by[n.id], on = n.id !== 'site' && n.id === S.kind, lab = n.id === 'site' ? 'All devices' : n.id, val = n.id === 'site' ? s.ms.length : k.monitors.length;
+    return `<g class="nw3-node ${x.c} ${on ? 'on' : ''}" data-k="${n.id === 'site' ? '*' : npEsc(n.id)}" transform="translate(${n.x},${n.y})" tabindex="0" role="button" aria-label="${npEsc(lab)}: ${val}, ${x.txt}">
+      <rect class="nw3-nb" width="${NW}" height="${NH}" rx="8"/><circle class="nw3-nd" cx="12" cy="14" r="3"/>
+      <text class="nw3-nl" x="21" y="17.5">${npEsc(lab)}</text><text class="nw3-nv" x="12" y="34.5">${val}</text><text class="nw3-ns" x="${NW - 10}" y="34.5" text-anchor="end">${x.txt}</text></g>`; };
+  return `<svg class="nw3-svg" viewBox="-1 0 ${W + 2} ${H}" role="group" aria-label="${npEsc(s.name)} by device type">${edges.map(e => `<path class="nw3-edge ${ns(e.to).c}" d="${path(e.from, e.to)}"/>`).join('')}${cols.flat().map(node).join('')}</svg>
+    <span class="nw3-tnote">by device type${npInfo('Drawn from device names, not real wiring: Kuma does not know what plugs into what. Click a group to filter the list.')}</span>
+    <div class="nw3-chips">${Object.values(by).map(k => { const x = stateOf(k.monitors); return `<button type="button" class="nw3-node nw3-chip ${x.c} ${k.kind === S.kind ? 'on' : ''}" data-k="${npEsc(k.kind)}">
+      <span class="nw3-dot ${x.c}"></span><span>${k.kind}</span>${mono(k.monitors.length, 'nw3-r')}<span class="nw3-ss ${x.c}">${x.txt}</span></button>`; }).join('')}</div>`;
+}
+
+// Week / Month: worst devices and the outage log
+function rightHist(el, s) {
+  const keep = x => !s || (x.facility || 'g:' + x.group) === s.key;
+  const worst = hist.devices.filter(keep), outs = hist.outages.filter(keep), lab = S.range === '7' ? '7 days' : '30 days';
+  const name = x => byId[x.id] ? npEsc(byId[x.id].name) : npEsc(x.name), site = x => npEsc((sites.find(t => t.key === (x.facility || 'g:' + x.group)) || {}).name || x.group);
+  const row = siteRow => s ? '' : siteRow;
+  let u = null; if (s) { const r = (hist.sites[s.key] || []).filter(Boolean), cov = r.reduce((a, x) => a + x.cov, 0); u = cov ? r.reduce((a, x) => a + x.up * x.cov, 0) / cov : null; }
+  el.innerHTML = `<div class="nw3-scroll" id="nw-rs">
+    ${s ? `<header class="nw3-sh sticky"><button type="button" class="nw3-back" data-act="back" aria-label="All sites">←</button>
+      <div class="nw3-st"><h2>${npEsc(s.name)}</h2>${mono([s.num ? '#' + s.num : '', s.ms.length + ' devices', u != null ? npPct(u) + ' up, ' + lab : 'no history yet'].filter(Boolean).join(' · '), 'nw3-sm')}</div>
+      ${s.num ? `<a class="nw3-go" href="/facilities/facility.html?id=${s.num}">Facility <span aria-hidden="true">→</span></a>` : ''}<button type="button" class="nw3-x" data-act="close" aria-label="Close site">×</button></header>` : ''}
+    <div class="nw3-th"><span>Worst devices ${mono(worst.length)}</span><span class="nw3-meta">${mono('most drops, then lowest uptime')}</span></div>
+    ${worst.length ? `<div class="nw3-hrow nw3-hd w${s ? ' s' : ''}"><span></span><span>Device</span>${row('<span>Site</span>')}<span class="r">Drops</span><span class="r">Uptime</span><span class="r">Down for</span></div>` +
+      worst.slice(0, 40).map(x => `<div class="nw3-hrow w${s ? ' s' : ''}"><span class="nw3-dot ${x.status === 'down' ? 'down' : x.drops >= 3 || x.up < 0.99 ? 'warn' : 'up'}"></span>${mono(name(x), 'nw3-n')}${row(`<span class="nw3-k">${site(x)}</span>`)}
+        ${mono(x.drops || '—', 'nw3-r ' + (x.drops >= 3 ? 'warn' : ''))}${mono(npPct(x.up), 'nw3-r ' + (x.up < 0.99 ? 'down' : ''))}${mono(x.down ? dur(x.down) : '—', 'nw3-r')}</div>`).join('')
+      : `<p class="nw3-empty"><span class="nw3-dot up"></span>No drops in the last ${lab}${hist.historySince > hist.starts[0] ? ' of history' : ''}.</p>`}
+    <div class="nw3-th"><span>Outages ${mono(outs.length)}</span><span class="nw3-meta">${mono('newest first')}</span></div>
+    ${outs.length ? `<div class="nw3-hrow nw3-hd o${s ? ' s' : ''}"><span></span><span>Started</span><span>Ended</span><span class="r">Lasted</span><span>Device</span>${row('<span>Site</span>')}</div>` +
+      outs.slice(0, 120).map(o => `<div class="nw3-hrow o${s ? ' s' : ''}"><span class="nw3-dot ${o.end ? 'idle' : 'down'}"></span>${mono(when(o.start), 'nw3-t')}${mono(o.end ? when(o.end) : 'ongoing', 'nw3-t ' + (o.end ? '' : 'down'))}
+        ${mono(dur(o.ms), 'nw3-r')}${mono(name(o), 'nw3-n')}${row(`<span class="nw3-k">${site(o)}</span>`)}</div>`).join('')
+      : '<p class="nw3-empty"><span class="nw3-dot up"></span>No outages recorded.</p>'}
+    <p class="nw3-hint">History since ${day(hist.historySince)}. Days before that stay empty.</p></div>`;
+}
+
+// ── Draw everything, keeping scroll positions
+function draw() {
+  if (!up || up.mode !== 'live') return;
+  const ls = $('nw-fleet').scrollTop, rs = $('nw-rs') ? $('nw-rs').scrollTop : 0, key = [S.range, S.f, S.q, S.kind].join('|');
+  model(); meter(); fleet(); right();
+  // Name column fits the longest site name, so every row's dots start on the same line
+  const w = Math.max(0, ...[...document.querySelectorAll('.nw3-sn')].map(e => e.scrollWidth)); if (w) $('nw-fleet').style.setProperty('--sn', Math.ceil(w) + 'px');
+  $('nw3').classList.toggle('detail', !!(S.f || S.q));
+  if (draw.key === key) { $('nw-fleet').scrollTop = ls; if ($('nw-rs')) $('nw-rs').scrollTop = rs; }
+  draw.key = key;
+  const p = new URLSearchParams(); if (S.f) p.set('f', S.f); if (S.open) p.set('d', S.open);
+  history.replaceState(null, '', p.toString() ? '?' + p : location.pathname);
+  if (S.open && $('nw-insp')) loadTimeline(S.open);
+  size();
+}
+// Two panes sized to the window; the page itself does not scroll on desktop
+function size() {
+  const panes = $('nw-panes'); if (!panes) return;
+  if (narrow()) { panes.style.height = ''; return; }
+  const top = panes.getBoundingClientRect().top + scrollY;
+  panes.style.height = Math.max(380, innerHeight - top - 16) + 'px';
+}
+let rz; addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { size(); draw(); }); });
+// Re-fit whenever anything above the panes changes height (header toggles, meter, banners, fonts), not just on redraw
+if (window.ResizeObserver) { const ro = new ResizeObserver(() => size()); ['.topbar', '#nw-meter'].forEach(q => { const e = document.querySelector(q); if (e) ro.observe(e); }); }
+addEventListener('load', size); if (document.fonts) document.fonts.ready.then(size);
+
+const pick = (f, open = null) => { S.f = f; S.open = open; S.kind = null; draw();
+  if (narrow()) window.scrollTo(0, 0);
+  if (open) { const r = document.querySelector(`.nw3-row[data-id="${open}"]`), sc = $('nw-rs');
+    if (r && sc && !narrow()) sc.scrollTop += r.getBoundingClientRect().top - sc.getBoundingClientRect().top - 140;
+    else if (r && narrow()) window.scrollTo(0, r.getBoundingClientRect().top + scrollY - 80); } };
+
+document.addEventListener('click', e => {
+  const act = e.target.closest('[data-act]');
+  if (act) { const a = act.dataset.act;
+    if (a === 'back' || a === 'close') { S.f = null; S.open = null; S.kind = null; }
+    if (a === 'kind') S.kind = null;
+    if (a === 'clearq') { S.q = ''; $('nw-q').value = ''; }
+    return draw(); }
+  const dot = e.target.closest('#nw-fleet .np-c'); if (dot) { e.preventDefault(); const id = Number(dot.dataset.id); return pick(siteOf[id].key, id); }
+  const node = e.target.closest('.nw3-node'); if (node) { const k = node.dataset.k; if (!k) return; S.kind = k === '*' || k === S.kind ? null : k; S.open = null; return draw(); }
+  const row = e.target.closest('.nw3-row[data-id]');
+  if (row) { const id = Number(row.dataset.id);
+    if (S.q) { S.q = ''; $('nw-q').value = ''; return pick(siteOf[id].key, id); }
+    S.open = S.open === id ? null : id; return draw(); }
+  const inc = e.target.closest('.nw3-inc'); if (inc) return pick(inc.dataset.f, Number(inc.dataset.id));
+  const site = e.target.closest('.nw3-site'); if (site) { if (S.q) { S.q = ''; $('nw-q').value = ''; } return pick(site.dataset.f === S.f && !narrow() ? null : site.dataset.f); }
+});
+// Hover: a device row lights its dot in the fleet; a topology group lights its dots
+document.addEventListener('mouseover', e => {
+  const r = e.target.closest('.nw3-row[data-id], .nw3-inc'); document.querySelectorAll('#nw-fleet .np-c.hl').forEach(d => d.classList.remove('hl'));
+  if (r) { const d = $('d' + r.dataset.id); if (d) d.classList.add('hl'); }
+  const n = e.target.closest('.nw3-node'), on = document.querySelector('.nw3-site.on'), k = n && n.dataset.k;
+  if (on) on.querySelectorAll('.np-c').forEach(c => c.classList.toggle('lo', !!k && k !== '*' && c.dataset.k !== k));
+});
+document.addEventListener('keydown', e => {
+  const inInput = e.target.matches && e.target.matches('input, textarea, select');
+  if (e.target.id === 'nw-q') {
+    if (e.key === 'Escape') { S.q = ''; e.target.value = ''; e.target.blur(); draw(); }
+    if (e.key === 'Enter') { const m = up.monitors.find(matches); if (m) { S.q = ''; e.target.value = ''; e.target.blur(); pick(siteOf[m.id].key, m.id); } }
+    return;
+  }
+  if (inInput) return;
+  if (e.key === '/') { e.preventDefault(); $('nw-q').focus(); return; }
+  if (e.key === 'Escape') { if (S.open) S.open = null; else if (S.kind) S.kind = null; else S.f = null; return draw(); }
+  const n = e.target.closest && e.target.closest('.nw3-node, .nw3-row[data-id]');
+  if (n && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); n.dispatchEvent(new MouseEvent('click', { bubbles: true })); return; }
+  const dir = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key]; if (!dir || e.metaKey || e.ctrlKey || e.altKey) return;
+  e.preventDefault();
+  const keys = sites.filter(s => !S.q || s.ms.some(matches)).map(s => s.key), i = keys.indexOf(S.f);
+  const next = keys[i < 0 ? (dir > 0 ? 0 : keys.length - 1) : Math.min(keys.length - 1, Math.max(0, i + dir))];
+  S.f = next; S.open = null; S.kind = null; draw();
+  const b = document.querySelector(`.nw3-site[data-f="${CSS.escape(next)}"]`); if (b) b.scrollIntoView({ block: 'nearest' });
+});
+let qt; $('nw-q').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { S.q = norm(e.target.value.trim()); S.open = null; draw(); }, 90); });
+
+// First paint from this browser's saved copy, then the fresh answer; later refreshes are fresh only
+async function load(first = false) {
+  const histP = S.range !== 'now' ? fetch('/api/uptime/history?days=' + S.range, { cache: 'no-store' }).then(r => r.json()).catch(() => null) : null;
+  const apply = async d => {
+    up = d;
+    if (up.mode !== 'live') {
+      $('nw3').hidden = true;
+      $('nw-off').innerHTML = `<div class="nw3-off"><span class="nw3-dot idle"></span><div><b>${up.mode === 'error' ? "Can't reach Uptime Kuma" : 'Uptime Kuma not connected'}</b><p>Kuma lives on the office network. This page fills in on the Lenovo.</p></div></div>`;
+      return;
+    }
+    if (histP) { hist = await histP; if (!hist || hist.mode !== 'live') S.range = 'now'; }
+    $('nw-off').innerHTML = ''; $('nw3').hidden = false;
+    draw();
+  };
+  if (first) return npUptimeLive(apply);
+  _npUptimeP = null; return apply(await npUptime());
+}
+(async () => {
+  facs = await npData('facilities');
+  await load(true);
+  setInterval(load, 60000);   // the server checks Kuma every minute
+})();
+
+</script>
+</body>
+</html>
