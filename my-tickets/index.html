@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My tickets · North American Client Services</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="IT Help">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b1324">
+<link rel="stylesheet" href="/assets/landing.css">
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body class="mt">
+<header class="lp-top">
+  <a class="lp-brand" href="/my-tickets/"><img src="/assets/nacs-mark-white.png" alt=""><span>IT Help</span></a>
+  <button type="button" class="lp-signin-link mt-out" id="out">Sign out</button>
+</header>
+
+<main class="mt-main">
+  <div class="mt-head">
+    <div><div class="lp-eyebrow"><i></i><span id="who">North American Client Services</span></div><h1>My tickets</h1></div>
+    <button type="button" class="mt-btn primary" id="new">+ New ticket</button>
+  </div>
+  <div id="form"></div>
+  <div id="list" class="mt-list"><p class="mt-empty">Loading…</p></div>
+  <p class="mt-fine">Older tickets are under Past tickets. You can also email IT, or reply to any ticket email.</p>
+</main>
+
+<script>
+(async function () {
+  const $ = id => document.getElementById(id);
+  const ST = { active: ['Open', 'open'], pending: ['Waiting on you', 'wait'], closed: ['Closed', 'closed'] };
+  const ago = iso => { const m = Math.round((Date.now() - new Date(iso)) / 60000);
+    return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
+  const CAM = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+  let sb, list = [], open = null, shots = [], busy = false;
+  // Quick survey after a ticket closes: one tap on a face saves it; chips and a note are optional
+  // Three faces up front; More opens other expressions. Each face carries a score (1-5) for the stars.
+  const FACES = [[5, '🤩', 'Great'], [4, '🙂', 'Good'], [2, '😞', 'Not good']];
+  const MORE = [[5, '😍', 'Loved it'], [5, '🙏', 'Thankful'], [4, '😌', 'Relieved'], [3, '😐', 'Okay'], [3, '🤔', 'Unsure'], [3, '😴', 'Slow'], [2, '😕', 'Confused'], [2, '😩', 'Frustrated'], [1, '😠', 'Angry']];
+  const faceOf = e => [...FACES, ...MORE].find(f => f[1] === e);
+  const WORD = ['', 'Bad', 'Not good', 'Okay', 'Good', 'Great'];
+  const CHIPS = { good: ['Fast', 'Friendly', 'Fixed it right', 'Kept me posted', 'Explained it well'], mid: ['Took a while', 'Had to follow up', 'Partly fixed', 'Friendly'], bad: ['Took too long', 'Still broken', 'Hard to reach', 'Had to repeat myself', 'Not kept posted'] };
+  const LONG_SURVEY = '';
+  let reopenOpen = null;   // closed ticket whose "still an issue" reply box is showing   // link to the longer IT survey, once there is one
+  const rate = new Map();   // ticket id -> { score, tags: Set, step: 'more' | 'done' }
+  const rateParam = +new URLSearchParams(location.search).get('rate') || null;
+  const pics = new Map();
+
+  try { sb = await npSb(); } catch (e) { $('list').innerHTML = `<p class="mt-empty">${npEsc(e.message)}</p>`; return; }
+  const { data: s } = await sb.auth.getSession();
+  if (!s.session) return location.replace('/?next=' + encodeURIComponent(location.pathname + location.search));
+  $('who').textContent = s.session.user.email;
+  $('out').onclick = () => npSignOut();
+
+  // Screenshot (computers only): the browser asks which screen or window to share, we keep one frame of it
+  const CAN_SNAP = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  const SNAP = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>';
+  async function snap() {
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const v = document.createElement('video'); v.srcObject = stream; v.muted = true; await v.play();
+      await new Promise(r => setTimeout(r, 300));   // let the first real frame arrive
+      const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d').drawImage(v, 0, 0);
+      const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+      return blob ? new File([blob], `screenshot-${Date.now()}.png`, { type: 'image/png' }) : null;
+    } catch { return null; }   // they cancelled the picker
+    finally { if (stream) stream.getTracks().forEach(t => t.stop()); }
+  }
+  // Photo picker: thumbnails + "Photo" button. Up to 10.
+  function shotsUI(el) {
+    el.innerHTML = shots.map((x, i) => `<span class="mt-shot"><img src="${x.url}" alt=""><button type="button" data-rm="${i}" aria-label="Remove photo">×</button></span>`).join('')
+      + (shots.length < 10 ? `<label class="mt-addshot">${CAM}<span>Photo</span><input type="file" accept="image/*" multiple hidden></label>` : '')
+      + (shots.length < 10 && CAN_SNAP ? `<button type="button" class="mt-addshot" data-snap>${SNAP}<span>Screenshot</span></button>` : '');
+    const sn = el.querySelector('[data-snap]');
+    if (sn) sn.onclick = async () => { const f = await snap(); if (f) { shots.push({ file: f, url: URL.createObjectURL(f) }); shotsUI(el); } };
+    el.querySelector('input[type=file]')?.addEventListener('change', e => { [...e.target.files].slice(0, 10 - shots.length).forEach(f => shots.push({ file: f, url: URL.createObjectURL(f) })); shotsUI(el); });
+    el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { shots.splice(+b.dataset.rm, 1); shotsUI(el); });
+  }
+  // Wait for the relay to pass it to the helpdesk (a few seconds)
+  async function wait(id) {
+    for (let i = 0; i < 30; i++) {
+      await new Promise(r => setTimeout(r, 2500));
+      const { data } = await sb.rpc('my_request_status', { p_id: id });
+      if (data && data.done) return data;
+    }
+    return { done: false };
+  }
+
+  async function load() {
+    const { data, error } = await sb.rpc('my_tickets');
+    if (error) { $('list').innerHTML = `<p class="mt-empty">${npEsc(error.message)}</p>`; return; }
+    list = data || []; draw();
+  }
+  function survey(t) {
+    const st = rate.get(t.id);
+    if (!st && t.rating) { const f = faceOf(t.rating_face); return `<div class="mt-rated">${t.thanks ? 'Thanks. ' : ''}You said: ${f ? f[1] + ' ' + f[2] : WORD[t.rating]} <button type="button" class="mt-link" data-rerate="${t.id}">Change</button></div>`; }
+    const btn = ([n, e, l]) => `<button type="button" data-face="${n}" data-e="${e}" aria-label="${l}"><span>${e}</span><small>${l}</small></button>`;
+    if (!st) return `<div class="mt-rate" data-rate="${t.id}"><b>How'd it go?</b><span class="mt-faces">${FACES.map(btn).join('')}<button type="button" class="mt-more" data-more aria-label="More faces" aria-expanded="${!!moreOpen.has(t.id)}"><span>＋</span><small>More</small></button></span>
+      ${moreOpen.has(t.id) ? `<span class="mt-faces mt-faces-more">${MORE.map(btn).join('')}</span>` : ''}</div>`;
+    const chips = CHIPS[st.score >= 4 ? 'good' : st.score === 3 ? 'mid' : 'bad'], poor = st.score <= 2;
+    return `<div class="mt-rate more ${poor ? 'poor' : ''}" data-rate="${t.id}"><b>${st.face} ${poor ? `Sorry about that. This goes straight to IT leadership.` : 'Saved. Anything stand out?'}</b>
+      <span class="mt-chips">${chips.map(c => `<button type="button" data-chip="${npEsc(c)}" class="${st.tags.has(c) ? 'on' : ''}" aria-pressed="${st.tags.has(c)}">${npEsc(c)}</button>`).join('')}</span>
+      <textarea rows="2" data-note placeholder="${poor ? 'What happened? Type, or tap the mic on your keyboard to talk.' : 'Anything else? Type, or tap the mic on your keyboard to talk.'}">${npEsc(st.note || '')}</textarea>
+      ${poor ? `<label class="mt-phone">Can we give you a call? <input type="tel" data-phone inputmode="tel" autocomplete="tel" placeholder="Best number (optional)" value="${npEsc(st.phone || '')}"></label>` : ''}
+      <span class="mt-row"><button type="button" class="mt-btn" data-change>Change face</button><button type="button" class="mt-btn primary" data-done>Done</button></span></div>`;
+  }
+  const moreOpen = new Set();
+  // One tap on a face saves it right away; the details after are optional
+  async function pick(id, score, face) {
+    rate.set(id, { score, face, tags: new Set(), step: 'more' }); draw();
+    const { error } = await sb.rpc('rate_ticket', { p_ticket: id, p_score: score, p_tags: [], p_note: null, p_face: face });
+    if (error) { rate.delete(id); draw(); alert("Couldn't save: " + error.message); }
+  }
+  function wireSurvey(el) {
+    el.querySelectorAll('[data-rerate]').forEach(b => b.onclick = () => { const t = list.find(x => x.id === +b.dataset.rerate); if (t) { t.rating = null; t.thanks = false; draw(); } });
+    el.querySelectorAll('[data-rate]').forEach(box => {
+      const id = +box.dataset.rate, st = rate.get(id);
+      box.querySelectorAll('[data-face]').forEach(b => b.onclick = () => pick(id, +b.dataset.face, b.dataset.e));
+      const more = box.querySelector('[data-more]'); if (more) more.onclick = () => { moreOpen.has(id) ? moreOpen.delete(id) : moreOpen.add(id); draw(); };
+      if (!st) return;
+      const note = box.querySelector('[data-note]');
+      if (note) note.oninput = () => st.note = note.value;
+      const ph = box.querySelector('[data-phone]'); if (ph) ph.oninput = () => st.phone = ph.value;
+      box.querySelectorAll('[data-chip]').forEach(b => b.onclick = () => { const c = b.dataset.chip; st.tags.has(c) ? st.tags.delete(c) : st.tags.add(c); b.classList.toggle('on'); b.setAttribute('aria-pressed', st.tags.has(c)); });
+      const ch = box.querySelector('[data-change]'); if (ch) ch.onclick = () => { rate.delete(id); const t = list.find(x => x.id === id); if (t) t.rating = null; draw(); };
+      const done = box.querySelector('[data-done]');
+      if (done) done.onclick = async () => {
+        done.disabled = true;
+        const { error } = await sb.rpc('rate_ticket', { p_ticket: id, p_score: st.score, p_tags: [...st.tags], p_note: (st.note || '').trim() || null, p_face: st.face, p_phone: (st.score <= 2 && st.phone || '').trim() || null });
+        if (error) { done.disabled = false; return alert("Couldn't save: " + error.message); }
+        rate.delete(id); const t = list.find(x => x.id === id); if (t) Object.assign(t, { rating: st.score, rating_face: st.face, thanks: true }); draw();
+      };
+    });
+  }
+  let pastOpen = false;
+  const wirePast = el => { const d = el.querySelector('.mt-past'); if (d) d.ontoggle = () => { pastOpen = d.open; }; };
+  function draw() {
+    const el = $('list');
+    // Closed a while back: a short record under Past tickets (the messages stay with IT)
+    const now = list.filter(t => !t.archived), past = list.filter(t => t.archived);
+    const pastHtml = past.length ? `<details class="mt-past"${pastOpen ? ' open' : ''}><summary>Past tickets <span>${past.length}</span></summary>${past.map(t => `<div class="mt-past-row"><b>#${t.number}</b><span class="mt-past-s">${npEsc(t.subject || '(no subject)')}</span><span class="mt-past-d">${t.rating_face ? t.rating_face + ' ' : ''}Closed ${t.closed_at ? new Date(t.closed_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}</span></div>`).join('')}</details>` : '';
+    if (!now.length) { el.innerHTML = '<p class="mt-empty">No tickets right now. Need something? Tap New ticket.</p>' + pastHtml; wirePast(el); return; }
+    el.innerHTML = now.map(t => {
+      const [word, cls] = t.resolving && t.status !== 'closed' ? ST.closed : ST[t.status] || [t.status, ''];
+      const shut = t.status === 'closed' || t.resolving;
+      const head = `<button type="button" class="mt-card-h" data-id="${t.id}" aria-expanded="${open === t.id}"><span class="mt-top"><b>#${t.number}</b><span class="mt-st ${cls}">${word}</span><span class="mt-ago">${ago(t.last_activity_at)}</span><span class="mt-chev" aria-hidden="true"></span></span>
+        <span class="mt-sub">${npEsc(t.subject || '(no subject)')}</span>${t.tech ? `<span class="mt-tech">With ${npEsc(t.tech)}</span>` : ''}</button>`;
+      const ask = shut ? survey(t) : '';
+      if (open !== t.id) return `<div class="mt-card" id="t${t.number}">${head}${ask}</div>`;
+      return `<div class="mt-card on" id="t${t.number}">${head}${ask}<div class="mt-thread">${t.threads.map(h => `<div class="mt-msg ${h.mine ? 'me' : 'it'}"><div class="mt-msg-h"><b>${h.mine ? 'You' : npEsc(h.by || 'IT')}</b><span>${ago(h.at)}</span></div><div class="mt-msg-b">${npEsc(h.body || '')}</div>${(h.photos || []).length ? `<div class="mt-pics">${h.photos.map(p => `<button type="button" class="mt-pic" data-p="${npEsc(p)}"><img alt="" ${pics.get(p) ? `src="${npEsc(pics.get(p))}"` : ''}></button>`).join('')}</div>` : ''}</div>`).join('')}</div>
+        ${shut && reopenOpen !== t.id ? `<div class="mt-reply mt-reopen"><button type="button" class="mt-link" id="reopen">Still an issue? Reply to reopen it</button></div></div>`
+        : `<div class="mt-reply"><textarea id="msg" rows="3" placeholder="${shut ? 'What is still wrong? Sending reopens the ticket.' : 'Add details or answer IT'}"></textarea>
+        <div class="mt-row"><span class="mt-shots" id="shots"></span>${!shut ? '<button type="button" class="mt-btn" id="allset">Resolved, close ticket</button>' : ''}<button type="button" class="mt-btn primary" id="send">${shut ? 'Send and reopen' : 'Send'}</button></div><p class="mt-msgline" id="rmsg" role="status"></p></div></div>`}`;
+    }).join('') + pastHtml;
+    wirePast(el);
+    wireSurvey(el);
+    el.querySelectorAll('.mt-card-h').forEach(b => b.onclick = () => { const id = +b.dataset.id; open = open === id ? null : id; shots = []; reopenOpen = null; draw(); });
+    const t = list.find(x => x.id === open); if (!t) return;
+    if ($('reopen')) { $('reopen').onclick = () => { reopenOpen = t.id; draw(); $('msg')?.focus(); }; showPics(el); return; }
+    shotsUI($('shots'));
+    showPics(el);
+    if ($('allset')) $('allset').onclick = async () => {   // closes it for them, then the quick survey
+      if (busy) return; busy = true; $('allset').disabled = true; $('rmsg').textContent = 'Closing…';
+      try {
+        const { data: id, error } = await sb.rpc('my_request', { p_kind: 'resolve', p_ticket: t.id, p_body: $('msg').value.trim() });
+        if (error) throw error;
+        t.resolving = true; open = null; draw();   // the card folds to just the faces
+        wait(id).then(() => { if (!busy && ![...rate.values()].length) load(); });
+      } catch (e) { const m = $('rmsg'); if (m) { m.textContent = "Couldn't close: " + e.message; m.classList.add('err'); } }
+      busy = false;
+    };
+    $('send').onclick = async () => {
+      const body = $('msg').value.trim() || (shots.length ? (shots.length > 1 ? 'Photos attached.' : 'Photo attached.') : '');
+      if (!body || busy) return;
+      busy = true; $('send').disabled = true; $('rmsg').textContent = shots.length ? 'Uploading photos…' : 'Sending…';
+      try {
+        const photos = await npUploadPhotos(sb, shots.map(x => x.file));
+        const { data: id, error } = await sb.rpc('my_request', { p_kind: 'customer', p_ticket: t.id, p_body: body, p_photos: photos });
+        if (error) throw error;
+        $('rmsg').textContent = 'Sending…';
+        const r = await wait(id);
+        if (r.error) throw new Error(r.error);
+        shots = []; await load();
+      } catch (e) { const m = $('rmsg'); if (m) { m.textContent = "Couldn't send: " + e.message; m.classList.add('err'); } const b = $('send'); if (b) b.disabled = false; }
+      busy = false;
+    };
+  }
+  async function showPics(el) {
+    const want = [...new Set([...el.querySelectorAll('.mt-pic')].map(b => b.dataset.p))].filter(p => !pics.has(p));
+    if (want.length) { const { data } = await sb.storage.from('ticket-files').createSignedUrls(want, 3600); (data || []).forEach(d => d.signedUrl && pics.set(d.path, d.signedUrl)); }
+    el.querySelectorAll('.mt-pic').forEach(b => { const u = pics.get(b.dataset.p); if (!u) return; b.querySelector('img').src = u; b.onclick = () => window.open(u, '_blank', 'noopener'); });
+  }
+
+  // New ticket
+  $('new').onclick = () => {
+    if ($('form').innerHTML) { $('form').innerHTML = ''; return; }
+    shots = []; open = null; draw();
+    $('form').innerHTML = `<form class="mt-card mt-form" id="nf" novalidate>
+      <h2>New ticket</h2>
+      <label><span>Subject</span><input id="nf-subj" maxlength="200" placeholder="Printer on 2nd floor won't print" required></label>
+      <label><span>What's going on</span><textarea id="nf-body" rows="5" maxlength="9000" placeholder="What happened, where, and anything you already tried" required></textarea></label>
+      <div class="mt-row"><span class="mt-shots" id="nf-shots"></span></div>
+      <p class="mt-msgline" id="nf-msg" role="status"></p>
+      <div class="mt-row end"><button type="button" class="mt-btn" id="nf-x">Cancel</button><button type="submit" class="mt-btn primary" id="nf-go">Send to IT</button></div></form>`;
+    shotsUI($('nf-shots')); $('nf-subj').focus();
+    $('nf-x').onclick = () => { $('form').innerHTML = ''; shots = []; };
+    $('nf').onsubmit = async e => {
+      e.preventDefault();
+      const subject = $('nf-subj').value.trim(), body = $('nf-body').value.trim(), say = (m, bad) => { $('nf-msg').textContent = m; $('nf-msg').classList.toggle('err', !!bad); };
+      if (!subject) return say('Add a subject.', 1);
+      if (!body) return say("Add what's going on.", 1);
+      $('nf-go').disabled = true; say(shots.length ? 'Uploading photos…' : 'Sending…');
+      try {
+        const photos = await npUploadPhotos(sb, shots.map(x => x.file));
+        const { data: id, error } = await sb.rpc('my_request', { p_kind: 'create', p_ticket: 0, p_body: body, p_subject: subject, p_photos: photos });
+        if (error) throw error;
+        say('Sending…');
+        const r = await wait(id);
+        if (r.error) throw new Error(r.error);
+        shots = [];
+        $('form').innerHTML = `<div class="mt-card mt-done">${r.done ? `Sent. Your ticket is <b>#${npEsc(r.number || '')}</b>. We emailed you a copy.` : "Sent. It'll show up here in a minute."}</div>`;
+        await load(); if (r.id) { open = +r.id; draw(); }
+        setTimeout(() => { if ($('form').querySelector('.mt-done')) $('form').innerHTML = ''; }, 8000);
+      } catch (err) { say("Couldn't send: " + err.message, 1); $('nf-go').disabled = false; }
+    };
+  };
+
+  await load();
+  if (rateParam) {
+    const t = list.find(x => x.number === rateParam), q = +new URLSearchParams(location.search).get('face');
+    if (t) {
+      const f = FACES.find(x => x[0] === q);   // tapped a face in the email: save it now
+      if (f && t.status === 'closed') await pick(t.id, f[0], f[1]);
+      $('t' + t.number)?.scrollIntoView({ block: 'center' });
+    }
+    history.replaceState(null, '', location.pathname);
+  }
+  npPullRefresh(load);
+  const midSurvey = () => [...rate.values()].some(x => x.step === 'more');
+  setInterval(() => { if (!document.hidden && !busy && !midSurvey() && !document.activeElement?.matches('textarea, input')) load(); }, 60e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+})();
+</script>
+</body>
+</html>

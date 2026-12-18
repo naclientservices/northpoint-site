@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Work · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="pol-bar animate-2"><span class="note" id="sum"></span>
+        <div class="pol-actions"><span class="note" id="saved" role="status"></span><button type="button" class="pol-btn primary" id="add">+ Add item</button></div></div>
+      <div id="groups" class="animate-3"></div>
+      <datalist id="owners"></datalist><datalist id="tixlist"></datalist>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('work');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Open Work', desc: 'Projects, changes and tickets: where each stands and what happens next.' });
+const TYPES = [['business', 'Business projects'], ['internal', 'Internal IT projects'], ['changes', 'Changes'], ['unplanned', 'Unplanned work']];   // same names as IT Operations
+const STAT = ['Not started', 'In progress', 'Waiting', 'Done', 'Dropped'];
+const LOGGED = ['status', 'next', 'owner', 'due', 'ticket'];
+// Tickets on an item: "#31500, #31502". Each one links to the ticket in Northpoint.
+const tnums = v => (String(v || '').match(/\d+/g) || []);
+const hiItem = new URLSearchParams(location.search).get('item');   // from a ticket
+let work = {}, log = {}, facs = [], tix = [], group = 'type', show = 'open';
+// Tickets stay in FreeScout. Open Work only shows a live count from the mirror and links to them.
+const tixLine = (list, f, label) => list.length ? `<a class="wk-tix" href="/helpdesk/${f ? '?f=' + encodeURIComponent(f) : ''}"><b>${list.length}</b> open ticket${list.length === 1 ? '' : 's'}${label || ''} · oldest opened ${npEsc(npAgo(list.reduce((m, t) => !m || t.opened < m ? t.opened : m, null)))} →</a>` : '';
+const want = new URLSearchParams(location.search).get('type');   // from IT Operations
+if (want) try { localStorage.setItem('np-work-group', 'type'); } catch {}
+npHeaderToggle({ id: 'grp', label: 'Group by', options: [{ value: 'type', label: 'Type' }, { value: 'facility', label: 'Facility' }], value: 'type', store: 'np-work-group', onChange: v => { group = v; draw(); } });
+npHeaderToggle({ id: 'show', label: 'Show', options: [{ value: 'open', label: 'Open' }, { value: 'all', label: 'All' }], value: 'open', store: 'np-work-show', onChange: v => { show = v; draw(); } });
+group = localStorage.getItem('np-work-group') || 'type'; show = localStorage.getItem('np-work-show') || 'open';
+const today = npISO(new Date());
+const fname = id => id === 'all' ? 'Company-wide' : ((facs.find(f => f.id === id) || {}).name || '');
+const isOpen = x => x.status !== 'Done' && x.status !== 'Dropped';
+async function save() {
+  const ok = (await npStorePut('work', work)) && (await npStorePut('work-log', log));
+  document.getElementById('saved').textContent = ok ? 'Saved' : "Couldn't save";
+}
+function change(id, field, value) {
+  const x = work[id], from = x[field] || '';
+  if (from === value) return;
+  x[field] = value; x.updated = new Date().toISOString();
+  if (LOGGED.includes(field)) log[Date.now().toString(36) + Math.random().toString(36).slice(2, 5)] = { item: id, field, from, to: value, at: x.updated };
+  save();
+}
+// Tree order inside a group: parents first, their children right under them
+function ordered(ids) {
+  const set = new Set(ids), kids = {}, out = [];
+  ids.forEach(id => { const p = work[id].parent; const k = set.has(p) ? p : ''; (kids[k] = kids[k] || []).push(id); });
+  const by = (a, b) => (work[a].due || '9999').localeCompare(work[b].due || '9999') || (work[a].title || '').localeCompare(work[b].title || '');
+  const walk = (k, d) => (kids[k] || []).sort(by).forEach(id => { if (out.some(o => o.id === id)) return; out.push({ id, d }); walk(id, d + 1); });
+  walk('', 0);
+  ids.forEach(id => { if (!out.some(o => o.id === id)) out.push({ id, d: 0 }); });   // loops: show flat
+  return out;
+}
+const descendants = id => { const out = new Set([id]); let grew = true;
+  while (grew) { grew = false; Object.entries(work).forEach(([k, v]) => { if (out.has(v.parent) && !out.has(k)) { out.add(k); grew = true; } }); } return out; };
+const sel = (f, id, v, opts, blank) => `<select class="pol-in" data-f="${f}" data-id="${id}" aria-label="${f}">${blank !== undefined ? `<option value="">${blank}</option>` : ''}${opts.map(([k, l]) => `<option value="${npEsc(k)}" ${k === v ? 'selected' : ''}>${npEsc(l)}</option>`).join('')}</select>`;
+const inp = (f, id, v, ph = '', type = 'text', cls = '') => `<input class="pol-in ${cls}" type="${type}" data-f="${f}" data-id="${id}" value="${npEsc(v)}" placeholder="${ph}" aria-label="${f}"${f === 'owner' ? ' list="owners"' : ''}${type === 'number' ? ' min="0" step="0.5"' : ''}>`;
+function row({ id, d }) {
+  const x = work[id], late = isOpen(x) && x.due && x.due < today, nope = descendants(id);
+  const parents = Object.entries(work).filter(([k]) => !nope.has(k)).map(([k, v]) => [k, v.title || 'Untitled']).sort((a, b) => a[1].localeCompare(b[1]));
+  const other = group === 'type' ? sel('facility', id, x.facility, [['all', 'Company-wide'], ...facs.map(f => [f.id, f.name])], '—')
+                                 : sel('type', id, x.type, TYPES, '—');
+  return `<tr class="wk-r ${isOpen(x) ? '' : 'wk-closed'} ${id === hiItem ? 'wk-hi' : ''}" id="i-${id}">
+    <td class="first"><div class="wk-t" style="padding-left:${d * 18}px">${d ? '<span class="wk-ind">↳</span>' : ''}${inp('title', id, x.title, 'What needs doing', 'text', 'wide')}</div></td>
+    <td><span class="wk-st st-${(x.status || STAT[0]).replace(/\s/g, '-').toLowerCase()}"></span>${sel('status', id, x.status || STAT[0], STAT.map(s => [s, s]))}</td>
+    <td>${inp('next', id, x.next, 'Next step', 'text', 'wide')}</td>
+    <td>${inp('owner', id, x.owner, 'Who')}</td>
+    <td>${inp('due', id, x.due, '', 'date', late ? 'wk-late' : '')}</td>
+    <td>${other}</td>
+    <td>${sel('parent', id, x.parent, parents, '—')}</td>
+    <td>${inp('done', id, x.done, 'Done means…', 'text', 'wide')}</td>
+    <td class="wk-hrs">${inp('est', id, x.est, 'est', 'number')}${inp('act', id, x.act, 'actual', 'number')}</td>
+    <td class="wk-tkc">${tnums(x.ticket).map(n => `<span class="wk-tk"><a href="/helpdesk/?n=${n}">#${n}</a><button type="button" data-untk="${id}" data-n="${n}" aria-label="Remove ticket ${n}">×</button></span>`).join('')}<input class="pol-in wk-tkin" data-tk="${id}" list="tixlist" placeholder="${x.ticket ? '+' : '# or search'}" aria-label="Add a ticket"></td>
+  </tr>`;
+}
+function draw() {
+  const all = Object.keys(work), vis = all.filter(id => show === 'all' || isOpen(work[id]));
+  const open = all.filter(id => isOpen(work[id])), late = open.filter(id => work[id].due && work[id].due < today).length,
+        nodate = open.filter(id => !work[id].due).length;
+  document.getElementById('sum').textContent = all.length ? `${open.length} open · ${late} overdue · ${nodate} without a due date` : '';
+  const keys = group === 'type' ? [...TYPES.map(t => t[0]), '']
+    : [...new Set(['all', ...facs.map(f => f.id), ''])];
+  const label = k => group === 'type' ? ((TYPES.find(t => t[0] === k) || [])[1] || 'Not sorted yet') : (k ? fname(k) : 'Not sorted yet');
+  const head = `<thead><tr><th>Item</th><th>Status</th><th>Next step</th><th>Owner</th><th>Due</th><th>${group === 'type' ? 'Facility' : 'Type'}</th><th>Part of</th><th>Done means</th><th>Hours</th><th>Ticket</th></tr></thead>`;
+  const tixFor = k => group !== 'facility' ? [] : tix.filter(t => k === '' ? !t.facility_id : t.facility_id === k);
+  const top = group === 'type' && tix.length ? `<div class="wk-tixbar">${tixLine(tix, '', ' in the helpdesk')}</div>` : '';
+  const html = top + keys.map(k => {
+    const ids = vis.filter(id => (work[id][group] || '') === k || (k === '' && !keys.includes(work[id][group] || '')));
+    const asked = group === 'type' && want === k, tk = tixFor(k);
+    if (!ids.length && !asked && !tk.length) return '';
+    const n = ids.filter(id => isOpen(work[id])).length;
+    return `<div id="g-${npEsc(k || 'none')}">` + npSection(`${label(k)} · ${n} open`) + (tk.length ? `<div class="wk-tixbar">${tixLine(tk, k || 'none', k ? '' : ' with no facility')}</div>` : '') + (ids.length
+      ? `<div class="table-wrap wk-tbl"><table>${head}<tbody>${ordered(ids).map(row).join('')}</tbody></table></div>`
+      : tk.length ? '' : `<div class="v2-card wk-empty"><p class="note">Nothing here yet.</p></div>`) + '</div>';
+  }).join('');
+  document.getElementById('groups').innerHTML = html || `<div class="v2-card"><p class="note">${all.length ? 'Nothing open. Switch to All to see finished items.' : 'Nothing here yet. Add the first item.'}</p></div>`;
+  document.querySelectorAll('#groups [data-f]').forEach(el => el.onchange = async () => {
+    // Finishing something: ask what happened while it's fresh. The answer replaces the next step.
+    if (el.dataset.f === 'status' && (el.value === 'Done' || el.value === 'Dropped') && isOpen(work[el.dataset.id])) {
+      const done = el.value === 'Done';
+      const r = await npAsk({ title: done ? 'What happened?' : 'Why drop it?', input: done ? 'How it went, what changed (optional)' : 'What changed (optional)',
+        buttons: [['', 'Cancel'], ['ok', done ? 'Mark done' : 'Drop it', 1]] });
+      if (r.pick !== 'ok') { el.value = work[el.dataset.id].status || STAT[0]; return; }
+      if (r.value) change(el.dataset.id, 'next', (done ? 'Outcome: ' : 'Dropped: ') + r.value);
+    }
+    change(el.dataset.id, el.dataset.f, el.value.trim());
+    if (['status', 'parent', 'due', 'type', 'facility'].includes(el.dataset.f)) draw();
+  });
+  // Ticket picker: type a number, or search open tickets by subject
+  document.querySelectorAll('#groups [data-tk]').forEach(el => el.onchange = () => {
+    const v = el.value.trim(), pick = v.match(/^#(\d+) · /), add = pick ? [pick[1]] : tnums(v);
+    const id = el.dataset.tk, have = tnums(work[id].ticket), all = [...have, ...add.filter(n => !have.includes(n))];
+    change(id, 'ticket', all.map(n => '#' + n).join(', ')); draw();
+    const again = document.querySelector(`[data-tk="${id}"]`); if (again) again.focus();
+  });
+  document.querySelectorAll('#groups [data-untk]').forEach(b => b.onclick = () => {
+    const id = b.dataset.untk; change(id, 'ticket', tnums(work[id].ticket).filter(n => n !== b.dataset.n).map(n => '#' + n).join(', ')); draw();
+  });
+  document.getElementById('tixlist').innerHTML = tix.map(t => `<option value="${npEsc(t.id + ' · ' + (t.subject || ''))}">`).join('');
+  document.getElementById('owners').innerHTML = [...new Set(Object.values(work).map(x => x.owner).filter(Boolean))].map(o => `<option value="${npEsc(o)}">`).join('');
+}
+document.getElementById('add').onclick = () => {
+  const id = 'w' + Date.now().toString(36), now = new Date().toISOString();
+  work[id] = { title: '', status: STAT[0], created: now, updated: now };
+  log[Date.now().toString(36) + 'n'] = { item: id, field: 'created', from: '', to: '', at: now };
+  save(); draw();
+  const el = document.querySelector(`[data-f="title"][data-id="${id}"]`); if (el) { el.focus(); el.scrollIntoView({ block: 'center' }); }
+};
+(async () => {
+  [work, log, facs, tix] = await Promise.all([npStoreGet('work'), npStoreGet('work-log'), npData('facilities'), npData('tickets')]);
+  tix = (tix || []).filter(t => t.status !== 'closed');
+  facs = (facs || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  draw();
+  const g = want && document.getElementById('g-' + want); if (g) g.scrollIntoView({ block: 'start' });
+  const hi = hiItem && document.getElementById('i-' + hiItem); if (hi) hi.scrollIntoView({ block: 'center' });
+})();
+
+</script>
+</body>
+</html>
