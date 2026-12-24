@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Facility · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+<script src="/assets/visit.js"></script><script src="/assets/visit-sheet.js"></script>
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <section class="fh-banner animate-1" id="banner">
+        <div class="fh-photo" id="photo"></div>
+        <div class="fh-shade"></div>
+        <div class="fh-id">
+          <div class="fh-logo" id="logo" hidden></div>
+          <div><div class="fh-eyebrow" id="eyebrow">Facility</div><h1 class="fh-name" id="fname">Facility</h1><div class="fh-sub" id="fsub"></div></div>
+        </div>
+        <button type="button" class="fh-fire" id="fire" aria-pressed="false">🔥 Fire mode</button>
+      </section>
+
+      <div id="normal">
+        <nav class="fh-tabs animate-2" role="tablist" id="tabs"></nav>
+        <div id="tab-overview" class="fh-pane">
+          <div id="vcard"></div>
+          <div class="v2-grid">
+            <div class="v2-card accent"><h3>IT coverage</h3><div class="big" id="it" style="font-size:22px">—</div><div class="sub" id="itsub"></div></div>
+            <div class="v2-card accent tk-card"><h3>Open tickets</h3><div class="big" id="opencount">—</div><div class="sub">across all categories</div></div>
+            <div class="v2-card accent"><h3>Last check-in</h3><div class="big" id="visit">—</div><div class="sub" id="visitago"></div></div>
+          </div>
+          <div id="s-lead"></div><div class="v2-card"><dl class="kv" id="leaders"></dl></div>
+          <div id="s-otix"></div><div id="otix" class="fh-otix"></div>
+          <div id="s-visits"></div><div id="visits"></div>
+          <div id="s-facts"></div><div class="v2-card"><dl class="kv" id="facts"></dl></div>
+          <div id="s-net"></div><div class="v2-card" id="net-card"><dl class="kv" id="net"></dl></div>
+        </div>
+        <div id="tab-work" class="fh-pane" hidden>
+          <div id="s-tix"></div><div id="tickets"></div>
+          <div id="s-proj"></div><p class="fh-empty">Projects connect next, from the project tables in v1.</p>
+          <div id="s-orders"></div><p class="fh-empty">Equipment orders connect next, from v1's procurement requests.</p>
+        </div>
+        <div id="tab-assets" class="fh-pane" hidden>
+          <div id="s-dev"></div><div id="assets"></div>
+          <div id="s-phones"></div><div class="v2-card"><dl class="kv" id="comms"></dl></div>
+        </div>
+        <div id="tab-contracts" class="fh-pane" hidden>
+          <div id="s-sw"></div><div id="software"></div>
+          <div id="s-vendors"></div><p class="fh-empty">ISP, circuit, and carrier contracts aren't recorded yet.</p>
+        </div>
+      </div>
+
+      <div id="firekit" class="fk" hidden></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('facilities');
+
+const TABS = [['overview', 'Overview'], ['work', 'Work'], ['assets', 'Assets'], ['contracts', 'Contracts & software']];
+(async () => {
+  const id = new URLSearchParams(location.search).get('id');
+  const [fac, tix, staff, hw, phones, sw, drive] = await Promise.all(['facilities','tickets','it_staff','hardware','phones','software','drive_times'].map(npData));
+  const f = fac.find(x => x.id === id);
+  if (!f) { document.getElementById('fname').textContent = 'Facility not found'; return; }
+  document.title = f.name + ' · Northpoint';
+  npCrumbs([{ label: 'Facilities', href: '/facilities/' }, { label: f.name }]);
+
+  // Banner
+  if (f.photo) document.getElementById('photo').style.backgroundImage = `url('${f.photo}')`;
+  else document.getElementById('banner').classList.add('no-photo');
+  if (f.logo) { const l = document.getElementById('logo'); l.hidden = false; l.innerHTML = `<img src="${f.logo}" alt="${npEsc(f.name)} logo">`; }
+  document.getElementById('eyebrow').textContent = [f.short_code ? '#' + f.id : '', f.region ? f.region[0].toUpperCase() + f.region.slice(1) : '', f.status === 'onboarding' ? 'Onboarding' : ''].filter(Boolean).join(' · ') || 'Facility';
+  document.getElementById('fname').textContent = f.name;
+  document.getElementById('fsub').textContent = [f.address, f.city].filter(Boolean).join(', ');
+  const up = await npUptime(), st = npFacilityStatus(up, id);
+  if (st) document.getElementById('eyebrow').insertAdjacentHTML('beforeend', ` · <span class="fh-st ${st.state}">${st.state === 'down' || st.state === 'warn' ? `${st.down.length} down` : st.state === 'pending' ? 'Checking' : 'All up'}</span>`);
+
+  const open = tix.filter(t => t.facility_id === id && t.status !== 'closed');
+  const devices = hw.filter(h => h.facility_id === id);
+  const quiet = devices.filter(h => h.online === false);
+  const p = phones.find(x => x.facility_id === id) || {};
+  const cur = npAssigned(f, staff, drive), near = npNearestIT(f, staff, drive);
+  const usedHere = sw.filter(x => x.used_at && (x.used_at === f.name || f.name.toLowerCase().includes(String(x.used_at).toLowerCase()) || /^all/i.test(x.used_at)));
+  const dash = v => v == null || v === '' ? '<span class="fh-missing">Not recorded</span>' : npEsc(v);
+
+  // Tabs
+  const tabs = document.getElementById('tabs');
+  const show = k => {
+    TABS.forEach(([t]) => { document.getElementById('tab-' + t).hidden = t !== k; });
+    tabs.querySelectorAll('button').forEach(b => { const on = b.dataset.t === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+    history.replaceState(null, '', `?id=${encodeURIComponent(id)}${k === 'overview' ? '' : '&tab=' + k}`);
+  };
+  const counts = { work: open.length, assets: devices.length, contracts: usedHere.length };
+  tabs.innerHTML = TABS.map(([k, l]) => `<button type="button" role="tab" data-t="${k}">${l}${counts[k] ? ` <span class="pol-count">${counts[k]}</span>` : ''}</button>`).join('');
+  tabs.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.t));
+
+  // Overview
+  const driveTxt = t => t && t.drive ? `${npLegs(t.drive).replace(' each way', '')}${t.drive.source === 'estimated' ? ' (estimate)' : t.drive.source === 'typical' ? ' (typical)' : ''}` : '—';
+  document.getElementById('it').textContent = cur ? cur.person.name : '—';
+  document.getElementById('itsub').innerHTML = `<div class="cov">` +
+    (cur ? `<div>Assigned tech · ${npEsc(cur.person.title || '')}</div><div class="cov-k">${npEsc(driveTxt(cur))} from ${npEsc(cur.person.base)}</div>` : `<div>No assigned tech</div>`) +
+    (near && (!cur || near.person.id !== cur.person.id) ? `<div class="cov-alt"><span class="cov-k">Shortest drive</span>${npEsc(near.person.name)}<br>${npEsc(driveTxt(near))} from ${npEsc(near.person.base)}</div>` : '') + `</div>`;
+  document.getElementById('opencount').textContent = open.length;
+  const oldest = open.reduce((m, t) => !m || t.opened < m ? t.opened : m, null);
+  const homeless = tix.filter(t => !t.facility_id && t.status !== 'closed').length;
+  document.getElementById('opencount').nextElementSibling.innerHTML = (open.length
+    ? `Oldest opened ${npEsc(npAgo(oldest))} · <a href="/helpdesk/?f=${encodeURIComponent(f.id)}">Tickets →</a>` : 'None open with this facility')
+    + (homeless ? `<br><a href="/helpdesk/?f=none">${homeless} open with no facility →</a>` : '');
+  let rounds = { schedule: {}, log: [] };
+  try { const r = await fetch('/api/rounds'); if (r.ok) rounds = await r.json(); } catch {}
+  const rp = npRoundsPlan(fac, rounds).find(x => x.f.id === id);
+  if (rp) {
+    document.getElementById('visit').textContent = rp.last ? npParse(rp.last.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—';
+    document.getElementById('visitago').innerHTML = (rp.last ? `${npEsc(rp.last.kind)} · ${npAgo(rp.last.date)}` : 'None yet') +
+      `<br>Next: ${rp.due ? (rp.overdue > 0 ? 'overdue' : 'today') : npWhen(rp.next)} · <a href="/rounds/">Rounds →</a>`;
+  }
+  document.getElementById('s-lead').innerHTML = npSection('Leadership');
+  const mail = c => (c && c.phone && npPhone(c.phone) !== npPhone(f.phone) ? ` · <a href="tel:${npEsc(c.phone)}">${npEsc(npPhone(c.phone))}</a>` : '') + (c && c.email ? ` · <a href="mailto:${npEsc(c.email)}">${npEsc(c.email)}</a>` : '');
+  // Administrator, DON, DOR up front; every other role (from UKG, tools/pull_contacts.py) behind "Show all"
+  const byRole = {};
+  if (f.maintenance && f.maintenance.name) byRole.Maintenance = [f.maintenance];
+  (f.directors || []).forEach(d => (byRole[d.role] = byRole[d.role] || []).push(d));
+  const more = Object.entries(byRole), lead = document.getElementById('leaders');
+  lead.innerHTML = `<dt>Administrator</dt><dd>${dash(f.administrator)}${npVerified(f.administrator_contact)}${mail(f.administrator_contact)}</dd><dt>Director of Nursing</dt><dd>${dash(f.don)}${npVerified(f.don_contact)}${mail(f.don_contact)}</dd>` +
+    `<dt>Director of Rehab</dt><dd>${dash(f.dor)}${npVerified(f.dor_contact)}${mail(f.dor_contact)}</dd>` +
+    (more.length ? `<div class="ld-more" id="ld-more" hidden>${more.map(([r, l]) => `<dt>${npEsc(r)}</dt><dd>${l.map(c => `<span class="ld-p">${npEsc(c.name)}${npVerified(c)}${c.title && c.title !== r ? ` <small>${npEsc(c.title)}</small>` : ''}${mail(c)}</span>`).join('')}</dd>`).join('')}</div>` : '');
+  const synced = [f.administrator_contact, f.don_contact, f.dor_contact, ...(f.directors || [])].map(c => c && c.verified).filter(Boolean).sort().pop();
+  lead.insertAdjacentHTML('afterend', `<div class="ld-foot">${more.length ? `<button type="button" class="ld-btn" id="ld-all" aria-expanded="false" aria-controls="ld-more">Show all ${more.length + 3} roles</button>` : '<span></span>'}
+    <span class="ld-ver">${synced ? `From UKG ${npParse(synced).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : 'Not synced from UKG'}<span id="ld-conf"></span>
+    <button type="button" class="ld-btn" id="ld-ok"${npTipAttr('Checked on a visit: these are the people in these jobs today.')}>Confirm</button></span></div>`);
+  if (more.length) document.getElementById('ld-all').onclick = e => { const m = document.getElementById('ld-more'), open = m.hidden; m.hidden = !open;
+    e.target.setAttribute('aria-expanded', open); e.target.textContent = open ? 'Show fewer' : `Show all ${more.length + 3} roles`; };
+  const conf = c => { const el = document.getElementById('ld-conf'); if (!c) { el.innerHTML = ''; return; }
+    const d = npParse(c.at.slice(0, 10)), old = npDaysAgo(c.at.slice(0, 10)) > 90;
+    el.innerHTML = ` · <span class="${old ? 'ld-old' : ''}">Confirmed by ${npEsc(c.by)}, ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>`; };
+  npStoreGet('contact-checks').then(all => { conf((all || {})[id]); });
+  document.getElementById('ld-ok').onclick = async e => {
+    const all = (await npStoreGet('contact-checks')) || {}, c = { by: NP_CONFIG.user.fullName, at: new Date().toISOString() };
+    all[id] = c; e.target.disabled = true;
+    const ok = await npStorePut('contact-checks', all);
+    if (ok) conf(c); e.target.textContent = ok ? 'Confirm' : 'Not saved, retry'; e.target.disabled = false;
+  };
+  // Open tickets, scrollable, right under the people to call
+  const TIX_COLS = [
+    { key: 'id', label: 'Ticket', render: r => r.ticket_id ? `<a href="/helpdesk/?open=${r.ticket_id}">${npEsc(r.id)}</a>` : npEsc(r.id) }, { key: 'subject', label: 'Subject' }, { key: 'requester', label: 'Requester' },
+    { key: 'status', label: 'Status', render: r => `<span class="pill ${r.status}">${r.status}</span>` },
+    { key: 'opened', label: 'Opened', render: r => npAgo(r.opened) },
+  ];
+  document.getElementById('s-otix').innerHTML = npSection(`Open tickets · ${open.length}`);
+  if (open.length) npTable(document.getElementById('otix'), open, TIX_COLS, { search: open.length > 8 });
+  else document.getElementById('otix').innerHTML = '<div class="v2-card"><p class="note" style="margin:0">None open.</p></div>';
+  // Visit history: signed and in-progress visits, oldest to newest, opens at the newest
+  const drawVisits = () => {
+  const vs = (rounds.visits || []).filter(v => v.facility === id && v.status !== 'cancelled').sort((a, b) => a.arrived.localeCompare(b.arrived));
+  const vday = iso => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const vpts = v => Object.entries(v.wifi || {}).filter(([, w]) => w && (w.down != null || w.mbps)).map(([p, w]) => [p, { mbps: w.down != null ? w.down : w.mbps }]);
+  document.getElementById('s-visits').innerHTML = npSection(`Visits · ${vs.length}`).replace('</div>', `<button type="button" class="fh-vstart" data-vhere>Start a visit →</button></div>`);
+  const vEl = document.getElementById('visits');
+  vEl.innerHTML = vs.length ? `<div class="fh-vrow" tabindex="0" aria-label="Visit history, oldest to newest">${vs.map(v => { const pts = vpts(v), tk = String(v.tickets || '').split(/[\s,]+/).filter(Boolean);
+    return `<a class="fh-vcard" href="/rounds/visit.html?v=${encodeURIComponent(v.id)}">
+      <div class="fh-vtop"><b>${vday(v.arrived)}</b>${v.status === 'signed' ? '<span class="pill closed">Signed</span>' : '<span class="pill pending">In progress</span>'}</div>
+      <small>${npEsc(v.by)}</small>
+      <dl><dt>Wi-Fi</dt><dd>${pts.length ? pts.slice(0, 4).map(([p, w]) => `${npEsc(p)} <b>${npEsc(w.mbps)}</b>`).join('<br>') + (pts.length > 4 ? `<br>+${pts.length - 4} more` : '') : '—'}</dd>
+      <dt>Closet</dt><dd>${v.closet && v.closet.ups ? (v.closet.ups === 'yes' ? 'UPS ok' : 'UPS issue') + (v.closet.secured === 'no' ? ' · not locked' : v.closet.secured === 'yes' ? ' · locked' : '') : '—'}</dd>
+      <dt>Tickets</dt><dd>${tk.length ? npEsc(tk.join(', ')) : 'None'}</dd></dl></a>`; }).join('')}</div>`
+    : '<div class="v2-card"><p class="note" style="margin:0">No visits yet.</p></div>';
+  const vRow = vEl.querySelector('.fh-vrow'); if (vRow) requestAnimationFrame(() => { vRow.scrollLeft = vRow.scrollWidth; });
+  };
+  drawVisits();
+
+  // Monthly visit: this facility's own day, and "I'm here" opens the visit sheet right here
+  const me = npMeName(staff), wantVisit = new URLSearchParams(location.search).get('visit') === '1';
+  rounds.visits = rounds.visits || []; rounds.log = rounds.log || []; rounds.points = rounds.points || {}; rounds.slots = rounds.slots || {};
+  let syncT = null;
+  const saveRounds = () => { clearTimeout(syncT); syncT = setTimeout(async () => { try { rounds = npRoundsMerge(await npRoundsSync(rounds), rounds); } catch {} }, 300); };
+  const openVisit = () => rounds.visits.find(v => v.status === 'open' && v.by === me);
+  const fmtDay = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  function drawVcard() {
+    const el = document.getElementById('vcard'), slot = rounds.slots[id], ov = openVisit(), here = !!ov && ov.facility === id;
+    const nx = npVisitNextSlot(slot), t0 = new Date(); t0.setHours(0, 0, 0, 0);
+    const days = nx ? Math.round((nx - t0) / NP_DAY) : null, today = days === 0;
+    const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
+    const away = ov && !here ? fac.find(x => x.id === ov.facility) : null;
+    el.innerHTML = `<div class="fv-card ${here ? 'live' : ''}">
+      <div class="fv-l"><small>${here ? 'Visit in progress' : 'Monthly visit'}</small>
+        ${here ? `<b>Started ${npvTime(ov.arrived)}</b><span>${npvRequiredDone(ov, npvPoints(rounds, id))} of ${NPV_REQ} required steps done</span>`
+          : slot ? `<b>Every ${npEsc(npVisitSlotTxt(slot))}${slot.time ? ', ' + npEsc(npvClock(slot.time)) : ''}</b><span>Next: ${fmtDay(nx)} · ${when} · <button type="button" class="fv-link" data-slot>Change</button></span>`
+          : `<b>No visit day yet</b><span><button type="button" class="fv-link" data-slot>Set this facility's day</button></span>`}
+        <div class="fv-edit" hidden>
+          <select class="pol-in" data-sn aria-label="Which week of the month">${NPV_NTH.map((l, i) => `<option value="${i + 1}" ${slot && slot.n === i + 1 ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <select class="pol-in" data-sw aria-label="Weekday">${[1, 2, 3, 4, 5].map(d => `<option value="${d}" ${slot && slot.wd === d ? 'selected' : ''}>${['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'][d]}</option>`).join('')}</select>
+          <input class="pol-in" type="time" data-st value="${npEsc((slot && slot.time) || '10:00')}" aria-label="Time">
+          <button type="button" class="pol-btn primary" data-ssave>Save</button><button type="button" class="pol-btn" data-scancel>Cancel</button>
+          ${slot ? '<button type="button" class="fv-link" data-sclear>Clear</button>' : ''}
+        </div></div>
+      ${away ? `<a class="pol-btn fv-here" href="/facilities/facility.html?id=${encodeURIComponent(away.id)}&visit=1">Finish ${npEsc(away.name)} first</a>`
+        : `<button type="button" class="pol-btn primary fv-here" data-vhere>${here || today ? '<span class="fv-dot"></span>' : ''}${here ? 'Resume visit' : "I'm here"}</button>`}
+    </div>`;
+  }
+  function startVisit(btn) {
+    let v = openVisit();
+    if (v && v.facility !== id) return;
+    if (!v) {
+      v = npVisitNew(id, me); rounds.visits.push(v); saveRounds();
+    }
+    npVisitSheet({ f, vid: v.id, data: () => rounds, me, save: saveRounds, from: btn,
+      onSigned: sv => { npVisitLogSigned(rounds, sv, me); saveRounds(); },
+      onClose: () => { drawVcard(); drawVisits(); } });
+  }
+  const vcard = document.getElementById('vcard');
+  vcard.addEventListener('click', e => {
+    const ed = vcard.querySelector('.fv-edit');
+    if (e.target.closest('[data-slot]')) { ed.hidden = false; return; }
+    if (e.target.closest('[data-scancel]')) { ed.hidden = true; return; }
+    if (e.target.closest('[data-ssave]')) {
+      rounds.slots[id] = { n: +vcard.querySelector('[data-sn]').value, wd: +vcard.querySelector('[data-sw]').value, time: vcard.querySelector('[data-st]').value, by: me, at: new Date().toISOString() };
+      saveRounds(); drawVcard(); return;
+    }
+    if (e.target.closest('[data-sclear]')) { rounds.slots[id] = null; saveRounds(); drawVcard(); return; }
+    const h = e.target.closest('[data-vhere]'); if (h) startVisit(h);
+  });
+  document.getElementById('s-visits').addEventListener('click', e => { const h = e.target.closest('[data-vhere]'); if (h) startVisit(h); });
+  drawVcard();
+  if (wantVisit) { const ov = openVisit(); if (!ov || ov.facility === id) startVisit(vcard.querySelector('[data-vhere]')); }
+  document.getElementById('s-facts').innerHTML = npSection('Facility');
+  document.getElementById('facts').innerHTML = `<dt>Main line</dt><dd>${f.phone ? `<a href="tel:${npEsc(f.phone)}">${npEsc(npPhone(f.phone))}</a>` : dash(null)}</dd><dt>Address</dt><dd>${dash([f.address, f.city, f.state].filter(Boolean).join(', '))}</dd>` +
+    `<dt>Employees</dt><dd>${dash(f.employees)}</dd><dt>Region</dt><dd>${dash(f.region && f.region[0].toUpperCase() + f.region.slice(1))}</dd>`;
+
+  // Network, from Uptime Kuma
+  const bad = m => `<span class="np-mon">${npStatusDot({ state: m.status === 'down' ? 'down' : 'pending' })} ${npEsc(m.name)}${m.since ? ` <span class="note">${npSinceTxt(m.since)}</span>` : ''}</span>`;
+  if (st) {
+    document.getElementById('s-net').innerHTML = npSection(`Network · ${st.monitors.length} monitors`);
+    document.getElementById('net').insertAdjacentHTML('beforebegin', `<div class="nw-fac">${npDotGrid(st.monitors)}<a href="/ops/network/?f=${encodeURIComponent(f.id)}">All devices →</a></div>`);
+    document.getElementById('net').innerHTML = npMonitorKinds(st.monitors).map(k =>
+      `<dt>${k.kind}</dt><dd>${k.bad.length ? `${k.monitors.length - k.bad.length} of ${k.monitors.length} up${k.bad.map(bad).join('')}` : `${k.monitors.length} · all up`}</dd>`).join('');
+  } else document.getElementById('net-card').hidden = true;
+
+  // Work
+  document.getElementById('s-tix').innerHTML = npSection(`Open tickets · ${open.length}`) +
+    (homeless ? `<p class="note" style="margin:-6px 0 12px">${homeless} more open tickets have no facility set. <a href="/helpdesk/?f=none">See them →</a></p>` : '');
+  npTable(document.getElementById('tickets'), open, TIX_COLS, { search: false });
+  document.getElementById('s-proj').innerHTML = npSection('Projects');
+  document.getElementById('s-orders').innerHTML = npSection('Equipment on order');
+
+  // Assets
+  document.getElementById('s-dev').innerHTML = npSection(`Devices · ${devices.length}`);
+  npTable(document.getElementById('assets'), devices, [
+    { key: 'online', label: '', render: r => npStatusDot(r.online === undefined ? null : { state: r.online ? 'up' : 'down' }) },
+    { key: 'asset', label: 'Device' }, { key: 'type', label: 'Type' }, { key: 'model', label: 'Model' }, { key: 'os', label: 'OS' },
+    { key: 'last_seen', label: 'Last seen', render: r => npAgo(r.last_seen) },
+  ], { search: devices.length > 12 });
+  document.getElementById('s-phones').innerHTML = npSection('Phones & printers');
+  document.getElementById('comms').innerHTML = `<dt>Main line</dt><dd>${dash(p.main || f.phone)}</dd><dt>Fax</dt><dd>${dash(p.fax)}</dd>` +
+    `<dt>Carrier</dt><dd>${dash(p.carrier)}</dd><dt>Printers</dt><dd>${dash(f.printers)}</dd>`;
+
+  // Contracts & software
+  document.getElementById('s-sw').innerHTML = npSection(`Software used here · ${usedHere.length}`);
+  npTable(document.getElementById('software'), usedHere, [
+    { key: 'name', label: 'Application' }, { key: 'owner', label: 'Owner' }, { key: 'vendor', label: 'Vendor' }, { key: 'status', label: 'Status' },
+  ], { search: false });
+  document.getElementById('s-vendors').innerHTML = npSection('Connectivity & contracts');
+
+  // Fire mode: everything needed in one screen
+  const kit = document.getElementById('firekit');
+  kit.innerHTML = `
+    <div class="fk-grid">
+      <div class="fk-card"><h3>Call</h3>
+        <div class="fk-line"><span>Facility</span><span>${f.phone ? `<a href="tel:${npEsc(f.phone)}">${npEsc(npPhone(f.phone))}</a>` : dash(null)}</span></div>
+        ${[['Administrator', f.administrator_contact || (f.administrator ? { name: f.administrator } : null)], ['DON', f.don_contact || (f.don ? { name: f.don } : null)], ['DOR', f.dor_contact], ['Maintenance', f.maintenance]].map(([l, c]) =>
+          `<div class="fk-line"><span>${l}</span><span>${c && c.name ? npEsc(c.name) + npVerified(c) : dash(null)}${c && c.phone && npPhone(c.phone) !== npPhone(f.phone) ? `<br><a href="tel:${npEsc(c.phone)}">${npEsc(npPhone(c.phone))}</a>` : ''}</span></div>`).join('')}
+      </div>
+      <div class="fk-card"><h3>Who can go</h3>
+        ${cur ? `<div class="fk-line"><span>Assigned</span><span>${npEsc(cur.person.name)}<br><small>${npEsc(npLegs(cur.drive))} from ${npEsc(cur.person.base)}</small></span></div>` : ''}
+        ${near && (!cur || near.person.id !== cur.person.id) ? `<div class="fk-line"><span>Shortest drive</span><span>${npEsc(near.person.name)}<br><small>${npEsc(npLegs(near.drive))} from ${npEsc(near.person.base)}</small></span></div>` : ''}
+        ${(sc => sc ? `<div class="fk-line"><span>Service center</span>${npEsc(sc.name)}</div>` : '')(staff.find(p => /service/i.test(p.title || '')))}</div>
+      <div class="fk-card"><h3>Network</h3>
+        <div class="fk-line"><span>ISP</span>${dash(f.isp)}</div>
+        <div class="fk-line"><span>Circuit ID</span>${dash(f.circuit)}</div>
+        ${st ? (() => {
+          const line = m => `<div class="fk-line"><span>${npStatusDot({ state: m.status === 'up' ? 'up' : m.status === 'down' ? 'down' : 'pending' })} ${npEsc(m.status)}</span>${npEsc(m.name)}${m.status !== 'up' && m.since ? ` · for ${npSinceTxt(m.since)}` : ''}</div>`;
+          const bad = st.monitors.filter(m => m.status !== 'up'), kinds = npMonitorKinds(st.monitors);
+          return `<div class="fk-line"><span>Monitors</span>${st.monitors.length} · ${bad.length ? `${bad.length} not up` : 'all up'}</div>` + bad.map(line).join('')
+            + `<details class="fk-more"><summary>${kinds.map(k => `${k.kind} ${k.monitors.length}`).join(' · ')}</summary>${kinds.map(k => `<h4>${k.kind}</h4>` + k.monitors.map(line).join('')).join('')}</details>`;
+        })()
+          : `<div class="fk-line"><span>Status</span><span class="fh-missing">${up.mode === 'live' ? 'No monitors for this facility' : 'Uptime Kuma not connected'}</span></div>`}</div>
+      <div class="fk-card"><h3>Already open · ${open.length}</h3>
+        ${open.length ? open.slice(0, 6).map(t => `<div class="fk-line"><span>${npEsc(t.id)}</span>${npEsc(t.subject)} · ${npAgo(t.opened)}</div>`).join('') : '<div class="fk-line">Nothing open.</div>'}</div>
+      <div class="fk-card"><h3>Offline devices · ${quiet.length}</h3>
+        ${quiet.length ? quiet.slice(0, 6).map(h => `<div class="fk-line"><span>${npEsc(h.type)}</span>${npEsc(h.asset)} · last seen ${npAgo(h.last_seen)}</div>`).join('') : `<div class="fk-line">${devices.length ? 'All devices checking in.' : '<span class="fh-missing">Devices connect with NinjaOne</span>'}</div>`}</div>
+      <div class="fk-card"><h3>Address</h3>
+        <div class="fk-line">${dash([f.address, f.city].filter(Boolean).join(', '))}</div>
+        ${f.address ? `<div class="fk-line"><a href="${npDirections(f)}" target="_blank" rel="noopener">Directions →</a></div>` : ''}</div>
+    </div>`;
+  const fireBtn = document.getElementById('fire');
+  const setFire = on => {
+    document.getElementById('normal').hidden = on; kit.hidden = !on;
+    fireBtn.setAttribute('aria-pressed', on); fireBtn.classList.toggle('on', on);
+    fireBtn.textContent = on ? '✕ Exit fire mode' : '🔥 Fire mode';
+    document.body.classList.toggle('fire', on);
+  };
+  fireBtn.onclick = () => {
+    const on = fireBtn.getAttribute('aria-pressed') !== 'true';
+    npFireSet(on ? { id, name: f.name, since: new Date().toISOString() } : null);
+    setFire(on); npFireBanner();
+  };
+  const q = new URLSearchParams(location.search);
+  show(TABS.some(([k]) => k === q.get('tab')) ? q.get('tab') : 'overview');
+  const live = npFireGet();
+  if (q.get('fire') === '1' || (live && live.id === id)) setFire(true);
+})();
+
+</script>
+</body>
+</html>

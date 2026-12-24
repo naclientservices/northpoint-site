@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visit · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+<script src="/assets/visit.js"></script>
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div id="main" class="vs animate-2"></div>
+      <p class="note" id="saved" role="status" style="margin-top:10px"></p>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('rounds');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Visits', desc: 'Scheduled facility visits, signed on site.' });
+npCrumbs([{ label: 'Rounds', href: '/rounds/' }, { label: 'Visits' }]);
+const Q = new URLSearchParams(location.search), main = document.getElementById('main');
+let data = { visits: [], points: {} }, facs = [], me = NP_CONFIG.user.fullName, saveTimer;
+const fac = id => facs.find(f => f.id === id) || { id, name: id };
+const logo = f => f.logo ? `<img class="rd-logo" src="${f.logo}" alt="">` : '<span class="rd-logo"></span>';
+function save() {
+  const el = document.getElementById('saved'); el.textContent = 'Saving…'; clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => { try { data = await npRoundsSync(data, { schedule: false }); el.textContent = 'Saved'; } catch { el.textContent = "Couldn't save"; } }, 500);
+}
+function one(v) {
+  if (v.status === 'open' && v.by === me) return location.replace('/rounds/');
+  const f = fac(v.facility);
+  main.innerHTML = `<div class="vs-top">${logo(f)}<div><b>${npEsc(f.name)}</b><small>${npEsc(v.by)} · ${npvDay(v.arrived)}${v.status === 'signed' ? ' · signed ' + npvTime(v.signed) : v.status === 'cancelled' ? ' · cancelled' : ' · in progress'}</small></div></div>`
+    + (v.status === 'cancelled' ? '' : npVisitSummary(v, f, data)) + '<div id="recap"></div><p style="margin-top:18px"><a href="/rounds/visit.html">All visits</a></p>';
+  if (v.status === 'signed') npVisitReport(document.getElementById('recap'), v, f, { data, save });
+}
+function list() {
+  const vs = data.visits.slice().sort((a, b) => b.arrived.localeCompare(a.arrived));
+  const st = v => v.status === 'signed' ? '<span class="pill closed">Signed</span>' : v.status === 'open' ? '<span class="pill pending">In progress</span>' : '<span class="pill">Cancelled</span>';
+  main.innerHTML = '<p class="note">Start a visit from Rounds: Log, Visit, Yes, scheduled.</p>' + (vs.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Facility</th><th>By</th><th>Status</th><th>Tickets</th></tr></thead><tbody>` +
+    vs.map(v => `<tr><td class="first"><a href="?v=${encodeURIComponent(v.id)}">${npvDay(v.arrived)}</a></td><td>${npEsc(fac(v.facility).name)}</td><td>${npEsc(v.by)}</td><td>${st(v)}</td><td>${npEsc(v.tickets || '—')}</td></tr>`).join('') + '</tbody></table></div>'
+    : '<p class="fh-empty">No visits yet.</p>');
+}
+(async () => {
+  facs = await npData('facilities');
+  try { const r = await fetch('/api/rounds', { cache: 'no-store' }); if (r.ok) data = Object.assign(data, await r.json()); } catch {}
+  data.visits = data.visits || []; data.points = data.points || {};
+  const v = Q.get('v') && data.visits.find(x => x.id === Q.get('v'));
+  v ? one(v) : list();
+})();
+
+</script>
+</body>
+</html>

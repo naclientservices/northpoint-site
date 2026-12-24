@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UniFi · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div id="uf-off"></div>
+      <div class="nw3" id="nw3" hidden>
+        <div class="nw3-meter animate-2" id="uf-meter"></div>
+        <div class="nw3-panes animate-3">
+          <section class="nw3-pane nw3-left" aria-labelledby="uf-left-h"><header class="nw3-ph"><h2 id="uf-left-h">Fleet</h2><span class="nw3-meta" id="uf-left-meta"></span></header><div class="nw3-scroll" id="uf-fleet"></div></section>
+          <section class="nw3-pane nw3-right" id="uf-right" aria-label="Detail"></section>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('ops');
+
+npCrumbs([{ label: 'IT Operations', href: '/ops/' }, { label: 'Network health', href: '/ops/network/' }, { label: 'UniFi' }]);
+document.body.classList.add('nw3-page');
+const S = { f: new URLSearchParams(location.search).get('f'), q: '' };
+document.getElementById('head').innerHTML = npHead({ title: 'UniFi', desc: 'Every console and device UniFi reports, by facility.', eyebrow: 'All facilities' });
+document.getElementById('np-ph-tools').insertAdjacentHTML('afterbegin', `<label class="nw3-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+  <input id="uf-q" type="search" placeholder="Search name or IP" autocomplete="off" spellcheck="false" aria-label="Search devices by name or IP"><kbd>/</kbd></label>`);
+
+const $ = id => document.getElementById(id);
+const mono = (t, cls = '') => `<span class="nw3-mono ${cls}">${t}</span>`;
+const short = n => /client services/i.test(n) ? 'Service Center' : n.replace(/\s+(Post[- ]Acute.*|Health Care.*|Care Center|Convalescent.*|Rehabilitation|Rehab)$/i, '');
+const ROLE = { owner: 'Owner', admin: 'Admin', viewer: 'Viewer' };
+const LINE = { network: 'Network', protect: 'Protect', access: 'Access', talk: 'Talk' };
+const FW = { updateAvailable: 'Update ready', updatePending: 'Update pending', upToDate: '' };
+const NOT_OURS = "Consoles our UniFi account isn't the owner of. The owner can remove our access or delete footage, and Northpoint can't read camera or network detail on them.";
+const when = t => t ? new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+let D = null, facs = [], sites = [], hostBy = {};
+
+function model() {
+  hostBy = Object.fromEntries(D.hosts.map(h => [h.id, h]));
+  const keys = [...new Set(D.hosts.map(h => h.fac || 'g:' + h.name))];
+  sites = keys.map(k => { const f = facs.find(x => String(x.id) === k), hs = D.hosts.filter(h => (h.fac || 'g:' + h.name) === k);
+    return { key: k, num: f ? f.id : null, name: f ? short(f.name) : hs[0].name, hosts: hs, devs: D.devices.filter(d => hs.some(h => h.id === d.h)) }; })
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (S.f && !sites.some(s => s.key === S.f)) S.f = null;
+}
+const stateOf = s => { const hd = s.hosts.filter(h => h.state !== 'connected').length, off = s.devs.filter(d => d.status !== 'online').length;
+  return { c: hd || off ? 'down' : 'up', txt: hd ? `${hd} console${hd > 1 ? 's' : ''} off` : off ? `${off} offline` : 'all online', off, hd }; };
+const notOurs = hs => hs.filter(h => !h.owner);
+
+function meter() {
+  const cell = (lab, val, sub = '', cls = '') => `<div class="nw3-m"><span class="nw3-ml">${lab}</span>${mono(val, 'nw3-mv ' + cls)}${sub ? `<span class="nw3-ms">${sub}</span>` : ''}</div>`;
+  const off = D.devices.filter(d => d.status !== 'online').length, hd = D.hosts.filter(h => h.state !== 'connected').length, no = notOurs(D.hosts).length;
+  const upd = D.devices.filter(d => FW[d.fw]).length, age = Date.now() - Date.parse(D.checked);
+  $('uf-meter').innerHTML = cell('Devices', D.devices.length, `${sites.length} sites`) +
+    cell('Offline', off, hd ? `${hd} console${hd > 1 ? 's' : ''} disconnected` : '', off ? 'down' : '') +
+    cell('Not ours' + npInfo(NOT_OURS), `${no}`, `of ${D.hosts.length} consoles`, no ? 'warn' : '') +
+    cell('Updates', upd, upd ? 'ready or pending' : 'all current') +
+    cell('Last check', new Date(D.checked).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), age > 15 * 60e3 ? `<span class="warn">${npSinceTxt(Date.parse(D.checked))} old</span>` : 'every 5 min', age > 15 * 60e3 ? 'warn' : '');
+}
+
+function fleet() {
+  $('uf-left-meta').innerHTML = mono(`${sites.length} sites · ${D.hosts.length} consoles`);
+  const hit = s => !S.q || s.devs.some(match);
+  $('uf-fleet').innerHTML = sites.map(s => { const st = stateOf(s), no = notOurs(s.hosts).length;
+    return `<button type="button" class="nw3-site uf-site ${s.key === S.f ? 'on' : ''} ${hit(s) ? '' : 'dim'}" data-f="${npEsc(s.key)}">
+      <span class="nw3-dot ${st.c}"></span><span class="nw3-sn">${npEsc(s.name)}${s.num ? `<small>#${s.num}</small>` : ''}</span>
+      ${mono(s.devs.length, 'nw3-sc')}<span class="nw3-ss ${st.c}">${st.txt}</span>
+      <span class="uf-own ${no ? 'warn' : ''}">${no ? (no === s.hosts.length ? 'Not ours' : `${no} of ${s.hosts.length} not ours`) : 'Ours'}</span></button>`; }).join('');
+}
+
+const match = d => S.q && (String(d.name).toLowerCase().includes(S.q) || String(d.ip || '').includes(S.q) || String(d.model || '').toLowerCase().includes(S.q));
+const head = (site = false) => `<div class="uf-row nw3-hd" role="row"><span></span><span>Device</span><span>${site ? 'Site' : 'Model'}</span><span>Type</span><span>IP</span><span>Firmware</span><span class="uf-r">Since</span></div>`;
+const siteName = d => { const h = hostBy[d.h], s = sites.find(x => x.hosts.includes(h)); return s ? s.name : ''; };
+const row = (d, site = false) => { const c = d.status === 'online' ? 'up' : 'down';
+  return `<div class="uf-row ${c === 'down' ? 'prob down' : ''}" role="row"><span class="nw3-dot ${c}"></span>${mono(npEsc(d.name), 'nw3-n')}
+    <span class="nw3-k">${npEsc(site ? siteName(d) : d.model || '')}</span><span class="nw3-k">${d.console ? 'Console' : LINE[d.line] || npEsc(d.line || '')}</span>
+    ${mono(npEsc(d.ip || '—'), 'nw3-k')}<span class="nw3-k ${FW[d.fw] ? 'warn' : ''}">${FW[d.fw] || npEsc(d.version || '')}</span>
+    ${mono(c === 'down' ? (d.since ? npSinceTxt(d.since) : '—') : '', 'nw3-r down')}</div>`; };
+const sortDevs = l => l.slice().sort((a, b) => (a.status === 'online') - (b.status === 'online') || (b.console - a.console) || String(a.line).localeCompare(String(b.line)) || String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
+
+function right() {
+  const el = $('uf-right');
+  if (S.q) {
+    const hits = sortDevs(D.devices.filter(match));
+    el.innerHTML = `<header class="nw3-ph sticky"><h2>Results</h2><span class="nw3-meta">${mono(hits.length)}<button type="button" class="nw3-x" data-act="clearq">Clear</button></span></header>
+      <div class="nw3-scroll"><div class="nw3-table" role="table">${hits.length ? head(true) + hits.slice(0, 150).map(d => row(d, true)).join('') : '<p class="nw3-empty">No device matches.</p>'}</div></div>`;
+    return;
+  }
+  const s = sites.find(x => x.key === S.f);
+  if (!s) {
+    const hd = D.hosts.filter(h => h.state !== 'connected'), off = sortDevs(D.devices.filter(d => d.status !== 'online' && !d.console)), no = notOurs(D.hosts);
+    const inc = (c, f, name, k, lab, val) => `<button type="button" class="nw3-inc uf-inc ${c}" data-f="${npEsc(f)}"><span class="nw3-dot ${c}"></span>${mono(npEsc(name), 'nw3-n')}<span class="nw3-k">${k}</span><span class="nw3-lab ${c}">${lab}</span>${mono(val, 'nw3-r')}</button>`;
+    const keyOf = h => h.fac || 'g:' + h.name, sn = h => (sites.find(x => x.key === keyOf(h)) || {}).name || '';
+    el.innerHTML = `<header class="nw3-ph"><h2>Needs a look</h2><span class="nw3-meta">${mono(hd.length + off.length ? (hd.length + off.length) + ' offline' : '')}</span></header>
+      <div class="nw3-scroll">
+        ${hd.map(h => inc('down', keyOf(h), h.name, `${npEsc(sn(h))} · console · ${npEsc(h.hw || '')} ${npEsc(h.version || '')}`, 'Disconnected', h.changed ? npSinceTxt(h.changed) : '')).join('')}
+        ${off.map(d => { const h = hostBy[d.h]; return inc('down', keyOf(h), d.name, `${npEsc(sn(h))} · ${LINE[d.line] || ''} · ${npEsc(d.model || '')}`, 'Offline', d.since ? npSinceTxt(d.since) : ''); }).join('')}
+        ${!hd.length && !off.length ? '<p class="nw3-empty"><span class="nw3-dot up"></span>Everything is online.</p>' : ''}
+        ${no.length ? `<div class="nw3-th"><span>Not ours ${mono(no.length)}</span><span class="nw3-meta">${npInfo(NOT_OURS)}</span></div>
+          ${no.map(h => inc('warn', keyOf(h), h.name, `${npEsc(sn(h))} · ${npEsc(h.hw || '')}`, ROLE[h.role] || 'No role', '')).join('')}` : ''}
+        <p class="nw3-hint">Pick a site on the left, or press ${mono('/')} to find a device.</p></div>`;
+    return;
+  }
+  const st = stateOf(s);
+  el.innerHTML = `<div class="nw3-scroll">
+    <header class="nw3-sh sticky"><button type="button" class="nw3-back" data-act="back" aria-label="All sites">←</button>
+      <div class="nw3-st"><h2>${npEsc(s.name)}</h2>${mono([s.num ? '#' + s.num : '', s.devs.length + ' devices', `<span class="${st.c}">${st.txt}</span>`].filter(Boolean).join(' · '), 'nw3-sm')}</div>
+      ${s.num ? `<a class="nw3-go" href="/ops/network/?f=${encodeURIComponent(s.num)}">Kuma <span aria-hidden="true">→</span></a>` : ''}<button type="button" class="nw3-x" data-act="close" aria-label="Close site">×</button></header>
+    <div class="nw3-th"><span>Consoles ${mono(s.hosts.length)}</span></div>
+    ${s.hosts.map(h => { const c = h.state === 'connected' ? 'up' : 'down';
+      return `<div class="uf-con" role="row"><span class="nw3-dot ${c}"></span>${mono(npEsc(h.name), 'nw3-n')}<span class="nw3-k">${npEsc(h.hw || '')} · ${npEsc(h.version || '')}</span>
+        <span class="nw3-k ${c === 'down' ? 'down' : ''}">${c === 'up' ? 'Connected' : 'Disconnected' + (h.changed ? ' ' + npSinceTxt(h.changed) : '')}</span>
+        <span class="nw3-lab ${h.owner ? '' : 'warn'}">${h.owner ? 'Ours' : (ROLE[h.role] || 'No role') + ' only'}</span></div>`; }).join('')}
+    <div class="nw3-table" role="table"><div class="nw3-th sticky2"><span>Devices ${mono(s.devs.length)}</span></div>${head()}${sortDevs(s.devs).map(d => row(d)).join('')}</div></div>`;
+}
+
+function draw() { meter(); fleet(); right(); }
+
+$('uf-fleet').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; S.f = b.dataset.f === S.f ? null : b.dataset.f; S.q = ''; $('uf-q').value = ''; sync(); draw(); });
+$('uf-right').addEventListener('click', e => {
+  const a = e.target.closest('[data-act]'), f = e.target.closest('[data-f]');
+  if (a) { if (a.dataset.act === 'clearq') { S.q = ''; $('uf-q').value = ''; } else S.f = null; sync(); draw(); return; }
+  if (f) { S.f = f.dataset.f; sync(); draw(); }
+});
+$('uf-q').addEventListener('input', e => { S.q = e.target.value.trim().toLowerCase(); fleet(); right(); });
+document.addEventListener('keydown', e => {
+  if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $('uf-q').focus(); return; }
+  if (e.key === 'Escape') { if (S.q) { S.q = ''; $('uf-q').value = ''; } else S.f = null; sync(); draw(); }
+});
+function sync() { const u = new URL(location); S.f ? u.searchParams.set('f', S.f) : u.searchParams.delete('f'); history.replaceState(null, '', u); }
+
+async function load() {
+  delete _npCache.unifi;   // re-read every refresh
+  const d = await npData('unifi');
+  if (!d || !d.hosts) {
+    $('nw3').hidden = true;
+    $('uf-off').innerHTML = `<div class="nw3-off"><span class="nw3-dot idle"></span><div><b>No UniFi data yet</b><p>The relay on dc-mon-01 sends it every 5 minutes once UNIFI_SM_KEY is set.</p></div></div>`;
+    return;
+  }
+  D = d; $('uf-off').innerHTML = ''; $('nw3').hidden = false; model(); draw();
+}
+(async () => {
+  facs = await npData('facilities');
+  await load();
+  setInterval(load, 5 * 60e3);
+})();
+
+</script>
+</body>
+</html>

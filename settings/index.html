@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <section class="set-sec animate-2">
+        <h2>Tickets</h2>
+        <div id="set-tk"><p class="note">Loading…</p></div>
+      </section>
+      <section class="set-sec animate-3">
+        <h2>Business hours</h2>
+        <div id="set-hours"></div>
+      </section>
+      <section class="set-sec animate-4">
+        <h2>Team access</h2>
+        <div id="set-team"><p class="note">Loading…</p></div>
+      </section>
+      <section class="set-sec animate-4">
+        <h2>Offboarding checklist</h2>
+        <div id="set-off"><p class="note">Loading…</p></div>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell(null);
+
+document.getElementById('head').innerHTML = npHead({ title: 'Settings', desc: 'Switches for things that run on their own.' });
+// Each switch: key in the helpdesk-settings dataset, label, what it does (tooltip), and the plain detail line
+const fu = k => +cfg[k] || { followup_ask: 3, followup_close: 2, followup_old: 30 }[k];
+const SW = [
+  ['followup', 'Auto follow-up on Pending', () => `After ${fu('followup_ask')} workdays in Pending with the last word from us, the assigned tech's check-in email goes out. ${fu('followup_close')} more workdays with no answer and the ticket closes. Skips unassigned tickets, tickets from techs, and anything waiting over ${fu('followup_old')} workdays.`, () => `Check-in after ${fu('followup_ask')} workdays, close after ${fu('followup_close')} more.`],
+  ['feedback_email', 'Email the customer when a ticket closes', () => cfg.live ? 'When a tech closes a ticket, the customer gets a short email from the helpdesk (not the tech): the ticket is closed, how did the tech do, with three faces to tap. People who close their own ticket in My tickets get the same question right there, so no email. Skips Close quietly, auto-closed tickets and tickets from techs.' : 'When a tech closes a ticket, the customer gets the plain close email: resolved and closed, reply or visit the IT Helpdesk Portal. No faces, no Northpoint links. Skips Close quietly, auto-closed tickets and tickets from techs.', () => cfg.live ? 'Reaction email: faces to rate the tech.' : 'Plain close email, like FreeScout. One per ticket.'],
+];
+// Timings: key, label, default, unit, what it does
+const NUM = [
+  ['followup_ask', 'Check in after', 3, 'workdays', 'How long a ticket sits in Pending, with the last word from us, before the check-in email goes out.'],
+  ['followup_close', 'Close after the check-in', 2, 'workdays', 'How long to wait for an answer to the check-in before closing the ticket.'],
+  ['followup_old', 'Skip follow-up past', 30, 'workdays', 'Tickets waiting longer than this are listed as old instead of getting a check-in.'],
+  ['closed_days', 'Show closed tickets on My tickets for', 7, 'days', 'Closed tickets stay on the customer\'s My tickets this long, photos included. After that they move to Past tickets as a short record. IT keeps the messages.'],
+  ['archive_days', 'Keep closed tickets for IT for', 365, 'days', 'Closed tickets keep their messages in the helpdesk this long, so old tickets can help with new ones. Photos past the first setting link to FreeScout. Then they leave Northpoint. Reactions stay for the numbers. FreeScout keeps everything.'],
+  ['backup_minutes', 'Alert the backup after', 30, 'business minutes', "When a new ticket in someone's area has no tech response for this long, the area's backup gets a bell alert."],
+];
+let sb, cfg = {}, canEdit = false;
+function draw() {
+  const big = `<label class="set-row set-big ${cfg.live ? 'on' : ''}"${npTipAttr('Off: customers see nothing new. Closing sends the plain close email, no faces, no Northpoint links. On: closing sends the reaction email with faces and My tickets links.')}>
+    <span><b>Northpoint is live</b><small>${cfg.live ? 'Customers get the reaction email and My tickets links.' : 'Hidden. Customers only see the plain close email.'}</small></span>
+    <input type="checkbox" class="set-sw" data-k="live" ${cfg.live ? 'checked' : ''} ${canEdit ? '' : 'disabled'}></label>`;
+  document.getElementById('set-tk').innerHTML = big + SW.map(([k, label, tip, line]) => `<label class="set-row"${npTipAttr(tip())}>
+    <span><b>${npEsc(label)}</b><small>${npEsc(line())}</small></span>
+    <input type="checkbox" class="set-sw" data-k="${k}" ${cfg[k] ? 'checked' : ''} ${canEdit ? '' : 'disabled'}></label>`).join('')
+    + NUM.map(([k, label, d, unit, tip]) => `<div class="set-row"${npTipAttr(tip)}><span><b>${npEsc(label)}</b><small>Default ${d} ${unit}</small></span>
+      <span class="set-hrs"><input type="number" min="1" max="999" class="pol-in set-num" data-k="${k}" value="${+cfg[k] || d}" ${canEdit ? '' : 'disabled'}> ${unit}</span></div>`).join('')
+    + (cfg.changed_by ? `<p class="note">Last changed by ${npEsc(cfg.changed_by)} ${npEsc(npAgo(cfg.changed_at))}.</p>` : '');
+  document.querySelectorAll('.set-sw').forEach(el => el.onchange = async () => {
+    const k = el.dataset.k, on = el.checked;
+    const r = await npAsk({ title: k === 'live' ? (on ? 'Go live?' : 'Hide Northpoint again?') : `Turn ${on ? 'on' : 'off'}?`, text: k === 'live' ? (on ? 'Closing a ticket will send the reaction email with faces and My tickets links.' : 'Closing a ticket will send the plain close email again.') : SW.find(x => x[0] === k)[1], buttons: [['', 'Cancel'], ['go', k === 'live' ? (on ? 'Go live' : 'Hide') : `Turn ${on ? 'on' : 'off'}`, 1]] });
+    if (r.pick !== 'go') { el.checked = !on; return; }
+    const { data: s } = await sb.auth.getSession();
+    const next = { ...cfg, [k]: on, changed_by: s?.session?.user?.email || '', changed_at: new Date().toISOString() };
+    if (on) next[k + '_since'] = new Date().toISOString();   // only acts on things that happen after it was turned on
+    const { error } = await sb.from('datasets').upsert({ name: 'helpdesk-settings', data: next }, { onConflict: 'name' });
+    if (error) { el.checked = !on; return npAsk({ title: 'Not saved', text: error.message, buttons: [['', 'OK', 1]] }); }
+    cfg = next; draw();
+  });
+  document.querySelectorAll('.set-num').forEach(el => el.onchange = async () => {
+    const k = el.dataset.k, row = NUM.find(x => x[0] === k), v = Math.round(+el.value);
+    if (!(v >= 1)) { el.value = +cfg[k] || row[2]; return; }
+    const r = await npAsk({ title: `${row[1]}: ${v} ${row[3]}?`, text: row[4], buttons: [['', 'Cancel'], ['go', 'Save', 1]] });
+    if (r.pick !== 'go') { el.value = +cfg[k] || row[2]; return; }
+    const { data: s } = await sb.auth.getSession();
+    const next = { ...cfg, [k]: v, changed_by: s?.session?.user?.email || '', changed_at: new Date().toISOString() };
+    const { error } = await sb.from('datasets').upsert({ name: 'helpdesk-settings', data: next }, { onConflict: 'name' });
+    if (error) { el.value = +cfg[k] || row[2]; return npAsk({ title: 'Not saved', text: error.message, buttons: [['', 'OK', 1]] }); }
+    cfg = next; draw();
+  });
+  drawHours();
+}
+// Business hours: ticket clocks, stars, the backup alert and follow-up emails only count these
+const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
+const hr = x => (x % 12 || 12) + (x < 12 || x === 24 ? ' AM' : ' PM');
+function drawHours() {
+  const h = cfg.hours || NP_HOURS, dis = canEdit ? '' : 'disabled';
+  const opt = (sel, from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i).map(x => `<option value="${x}" ${x === sel ? 'selected' : ''}>${hr(x)}</option>`).join('');
+  document.getElementById('set-hours').innerHTML = `<div class="set-row"${npTipAttr('Ticket clocks and stars only count these hours. Outside them, clocks pause and say when they start again. The backup alert and follow-up emails wait for them too. Uses the clock on each device.')}>
+    <span><b>Clocks run</b><small>${npEsc(npHoursText(h))}</small></span>
+    <span class="set-hrs"><select id="h-start" class="pol-in" ${dis}>${opt(h.start, 0, 23)}</select> to <select id="h-end" class="pol-in" ${dis}>${opt(h.end, 1, 24)}</select></span></div>
+    <div class="set-days" role="group" aria-label="Days">${DAYS.map(([d, l]) => `<label class="set-day"><input type="checkbox" value="${d}" ${h.days.includes(d) ? 'checked' : ''} ${dis}><span>${l}</span></label>`).join('')}</div>
+    <div class="set-hrs-act" hidden><button type="button" class="pol-btn" id="h-cancel">Cancel</button><button type="button" class="pol-btn primary" id="h-save">Save hours</button></div>`;
+  const read = () => ({ start: +document.getElementById('h-start').value, end: +document.getElementById('h-end').value, days: [...document.querySelectorAll('.set-day input:checked')].map(x => +x.value) });
+  const act = document.querySelector('.set-hrs-act');
+  document.querySelectorAll('#set-hours select, #set-hours input').forEach(el => el.onchange = () => { act.hidden = false; });
+  document.getElementById('h-cancel').onclick = drawHours;
+  document.getElementById('h-save').onclick = async () => {
+    const n = read();
+    if (!(n.end > n.start) || !n.days.length) return npAsk({ title: 'Check the hours', text: 'The end has to be after the start, with at least one day picked.', buttons: [['', 'OK', 1]] });
+    const r = await npAsk({ title: 'Change business hours?', text: `${npHoursText(n)}. Every ticket's clocks and stars are figured with the new hours, including past tickets.`, buttons: [['', 'Cancel'], ['go', 'Save hours', 1]] });
+    if (r.pick !== 'go') return;
+    const { data: s } = await sb.auth.getSession();
+    const next = { ...cfg, hours: n, changed_by: s?.session?.user?.email || '', changed_at: new Date().toISOString() };
+    const { error } = await sb.from('datasets').upsert({ name: 'helpdesk-settings', data: next }, { onConflict: 'name' });
+    if (error) return npAsk({ title: 'Not saved', text: error.message, buttons: [['', 'OK', 1]] });
+    cfg = next; NP_HOURS = n; draw();
+  };
+}
+(async () => {
+  if (!NP_HOSTED) { document.getElementById('set-tk').innerHTML = '<p class="note">Settings live on the hosted site.</p>'; return; }
+  sb = await npSb();
+  const { data } = await sb.from('datasets').select('data').eq('name', 'helpdesk-settings').maybeSingle();
+  cfg = (data && data.data) || {};
+  canEdit = true;   // only the owner opens Settings, and the database turns away anyone else
+  draw();
+  drawTeam();
+  drawOff();
+})();
+// Offboarding checklist: what gets removed when someone leaves. New offboardings copy this list; ones already started keep theirs.
+let offItems = null, offPeople = null;
+async function drawOff() {
+  const el = document.getElementById('set-off');
+  if (!offItems) offItems = (await npOffChecks()).map(x => ({ ...x }));
+  if (!offPeople) { const { data } = await sb.from('members').select('email,name').order('name'); offPeople = data || []; }
+  el.innerHTML = offItems.map((x, i) => `<div class="set-row set-off-row">
+      <input class="pol-in" data-ol="${i}" value="${npEsc(x.label)}" aria-label="System" placeholder="System, like DocLink">
+      <select class="pol-in" data-ov="${i}" aria-label="Word for done">${['removed', 'suspended', 'disabled', 'collected'].map(v => `<option ${v === (x.verb || 'removed') ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <select class="pol-in" data-oo="${i}" aria-label="Owner"${npTipAttr('Who does this step. Their bell shows how many people are waiting on it.')}><option value="">No owner</option>${offPeople.map(m => `<option value="${npEsc(m.email)}" ${m.email === x.owner ? 'selected' : ''}>${npEsc(m.name || m.email.split('@')[0])}</option>`).join('')}</select>
+      <button type="button" class="od-rm" data-ox="${i}" aria-label="Remove ${npEsc(x.label)}"${offItems.length < 2 ? ' disabled' : ''}>×</button></div>`).join('')
+    + `<div class="set-off-foot"><button type="button" class="pol-btn" id="off-add">+ System</button><button type="button" class="pol-btn primary" id="off-save">Save</button><span class="note" id="off-msg"></span></div>
+    <p class="note">Every new offboarding gets this list. The word shows up in the receipt: "PCC removed Dec 23 by Rogi." The owner's bell shows who's waiting on their step, including offboardings already started.</p>`;
+  const read = () => el.querySelectorAll('[data-ol]').forEach(inp => { const i = +inp.dataset.ol; offItems[i].label = inp.value.trim(); offItems[i].verb = el.querySelector(`[data-ov="${i}"]`).value; offItems[i].owner = el.querySelector(`[data-oo="${i}"]`).value || null; });
+  el.querySelector('#off-add').onclick = () => { read(); offItems.push({ key: 'c' + Date.now().toString(36), label: '', verb: 'removed' }); drawOff().then(() => el.querySelector('[data-ol]:last-of-type') && [...el.querySelectorAll('[data-ol]')].pop().focus()); };
+  el.querySelectorAll('[data-ox]').forEach(b => b.onclick = () => { read(); offItems.splice(+b.dataset.ox, 1); drawOff(); });
+  el.querySelector('#off-save').onclick = async () => {
+    read(); const items = offItems.filter(x => x.label);
+    const ok = await npStorePut('offboard-checks', { items });
+    el.querySelector('#off-msg').textContent = ok ? 'Saved.' : "Couldn't save.";
+    if (ok) { offItems = items.map(x => ({ ...x })); setTimeout(() => drawOff(), 900); }
+  };
+}
+// Team access: who can sign in, their role, and who sees metrics. Adding or removing people is still done in Supabase.
+const ROLE_TIP = {
+  owner: 'Everything, including Settings, the 2027 Plan, IT Operations and the policy workbench.',
+  admin: 'Everything but the owner pages: metrics, Software Assets, the data access audit, plus edits to those.',
+  member: 'Tickets, Rounds, visits, Open Work, facilities, network health, policies. Metrics only with the switch on.',
+};
+async function drawTeam() {
+  const el = document.getElementById('set-team');
+  const { data, error } = await sb.from('members').select('email,name,role,metrics').order('email');
+  if (error) { el.innerHTML = `<p class="note">${npEsc(error.message)}</p>`; return; }
+  const order = Object.keys(NP_ROLES), me = NP_CONFIG.user.email;
+  const rows = data.slice().sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role) || a.email.localeCompare(b.email));
+  el.innerHTML = rows.map(m => { const always = m.role !== 'member';
+    return `<div class="set-row"${npTipAttr(ROLE_TIP[m.role] || '')}>
+      <span><b>${npEsc(m.name || m.email.split('@')[0])}</b><small>${npEsc(m.email)}</small></span>
+      <span class="set-hrs">
+        <label class="set-mx"${npTipAttr(always ? 'Owner and admins always see metrics.' : 'Helpdesk metrics: response times, stars and the by-tech table.')}><input type="checkbox" data-mx="${npEsc(m.email)}" ${always || m.metrics ? 'checked' : ''} ${always ? 'disabled' : ''}> Metrics</label>
+        <select class="pol-in set-role" data-e="${npEsc(m.email)}" ${m.email === me ? 'disabled' : ''} aria-label="Role for ${npEsc(m.email)}">
+        ${order.map(r => `<option value="${r}" ${r === m.role ? 'selected' : ''} ${r === 'owner' && m.email !== me ? 'disabled' : ''}>${NP_ROLES[r][1]}</option>`).join('')}</select></span></div>`; }).join('')
+    + `<p class="note">Hover a person to see what their role opens. Adding or removing people is done in Supabase for now.</p>`;
+  const who = e => rows.find(x => x.email === e);
+  el.querySelectorAll('.set-role').forEach(s => s.onchange = async () => {
+    const m = who(s.dataset.e), to = s.value;
+    const r = await npAsk({ title: `Make ${m.name || m.email} ${NP_ROLES[to][1]}?`, text: ROLE_TIP[to], buttons: [['', 'Cancel'], ['go', 'Change role', 1]] });
+    if (r.pick !== 'go') { s.value = m.role; return; }
+    const { error: e } = await sb.from('members').update({ role: to }).eq('email', m.email);
+    if (e) { s.value = m.role; return npAsk({ title: 'Not saved', text: e.message, buttons: [['', 'OK', 1]] }); }
+    drawTeam();
+  });
+  el.querySelectorAll('[data-mx]').forEach(c => c.onchange = async () => {
+    const m = who(c.dataset.mx);
+    const { error: e } = await sb.from('members').update({ metrics: c.checked }).eq('email', m.email);
+    if (e) { c.checked = !c.checked; return npAsk({ title: 'Not saved', text: e.message, buttons: [['', 'OK', 1]] }); }
+    m.metrics = c.checked;
+  });
+}
+
+</script>
+</body>
+</html>

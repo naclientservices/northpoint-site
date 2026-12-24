@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offboarding · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="od-bar animate-2"><div class="od-queue" id="sum"></div><button type="button" class="pol-btn primary" id="new">New offboarding</button></div>
+      <div id="s-open"></div><div class="ob-list" id="open"></div>
+      <div id="s-done"></div><div class="ob-list" id="done"></div>
+      <div id="s-kits"></div><div class="ob-kits" id="kits"></div>
+      <div class="od-sheet" id="sheet" hidden><div class="od-box ob-box" id="box" role="dialog" aria-modal="true" aria-labelledby="ob-title"></div></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('offboarding');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Offboarding', desc: 'x', eyebrow: 'IT' });
+const P = new URLSearchParams(location.search);
+let sb, recs = [], all = [], tix = new Map(), facs = [], dir = [], CHECKS = NP_OFF_DEFAULT, KITS = [];
+// Leaving (offboarding) or Starting (onboarding: a role's kit, written by the department head who owns it)
+const DESC = { off: 'When someone leaves: access removed, checked off, and a receipt back to whoever asked.', on: "When someone starts: their role's kit, checked off, and a receipt back to whoever asked." };
+const tg = npHeaderToggle({ id: 'pmode', label: 'Leaving or starting', options: [{ value: 'off', label: 'Leaving' }, { value: 'on', label: 'Starting' }], value: P.get('mode') === 'on' ? 'on' : 'off', onChange: v => { MODE = v; frame(); draw(); } });
+let acks = new Map();
+let MODE = P.get('mode') === 'on' ? 'on' : (tg ? tg.value : 'off');
+const ON = () => MODE === 'on';
+function frame() {
+  document.querySelector('#np-ph-text h1').textContent = ON() ? 'Onboarding' : 'Offboarding';
+  document.querySelector('#np-ph-text p').textContent = DESC[MODE];
+  document.getElementById('new').textContent = ON() ? 'New onboarding' : 'New offboarding';
+  document.title = (ON() ? 'Onboarding' : 'Offboarding') + ' · Northpoint';
+}
+frame();
+const facName = id => { const f = facs.find(x => String(x.id) === String(id)); return f ? f.name : ''; };
+const day = iso => iso ? new Date(String(iso).length === 10 ? iso + 'T12:00' : iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+const first = n => String(n || '').trim().split(/\s+/)[0] || 'there';
+const me = () => ({ email: NP_CONFIG.user.email || '', name: NP_CONFIG.user.fullName || NP_CONFIG.user.email || '' });
+const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+
+// Where someone stands in Google Workspace (from the directory pull): active, moved to ~Former but still live, suspended, or not there
+let gw = { people: new Map(), former: new Map(), sus: new Map(), alias: new Map() };
+const gwReady = () => gw.people.size > 0;
+// Whoever starts an offboarding takes the ticket, unless a teammate already has it
+async function takeTicket(tid) {
+  const [{ data: t }, { data: h }] = await Promise.all([sb.from('tickets').select('assignee_id').eq('id', tid).maybeSingle(), sb.from('datasets').select('data').eq('name', 'tickets-sync').maybeSingle()]);
+  const meU = ((h && h.data && h.data.users) || []).find(u => String(u.email || '').toLowerCase() === String(NP_CONFIG.user.email || '').toLowerCase());
+  if (!t || !meU || t.assignee_id) return;
+  await sb.from('ticket_actions').insert({ ticket_id: tid, kind: 'assign', value: String(meU.id) });
+}
+const gwOf = e => { e = String(e || '').trim().toLowerCase(); return gw.people.has(e) ? ['active', gw.people.get(e)] : gw.former.has(e) ? ['former', gw.former.get(e)] : gw.sus.has(e) ? ['suspended', gw.sus.get(e)] : gw.alias.has(e) ? ['alias', gw.alias.get(e)] : ['none', null]; };
+const GW_TIP = { active: 'Active in Google', former: 'Moved to ~Former employees, but still active in Google. Suspend it.', suspended: 'Already suspended in Google', alias: 'Now an alias on someone else\'s account', none: 'Not found in Google Workspace. Check the spelling.' };
+const gwUrl = e => { const [st, q] = gwOf(e), p = st === 'alias' ? (gw.people.get(q.to) || gw.former.get(q.to) || gw.sus.get(q.to)) : q; return p && p.i ? `https://admin.google.com/ac/users/${encodeURIComponent(p.i)}` : 'https://admin.google.com/ac/users'; };
+const gwLink = e => `<a class="ob-gadm" href="${gwUrl(e)}" target="_blank" rel="noopener"${npTipAttr((e ? GW_TIP[gwOf(e)[0]] + '. ' : '') + 'Open in Google Admin.')}>Google Admin ↗</a>`;
+// The ticket's spelling can be off (ammmurphy): match on first and last name instead
+const gwByName = n => { const w = String(n || '').toLowerCase().split(/\s+/).filter(Boolean); if (w.length < 2) return null;
+  const hit = [...gw.people.values(), ...gw.former.values(), ...gw.sus.values()].filter(p => { const x = String(p.n || '').toLowerCase().split(/\s+/); return x[0] === w[0] && x[x.length - 1] === w[w.length - 1]; });
+  return hit.length === 1 ? hit[0] : null; };
+function person(r) {
+  const n = r.checks.length, d = r.checks.filter(c => c.done_at).length, past = r.last_day && r.status === 'open' && new Date(r.last_day + 'T23:59') < new Date();
+  const kit = r.kind === 'on' ? KITS.find(k => k.id === r.kit_id) : null, late = r.start_day && r.status === 'open' && new Date(r.start_day + 'T08:00') < new Date();
+  const when = r.kind === 'on' ? (r.start_day ? (late ? `<em class="ob-late">started ${day(r.start_day)}</em>` : 'starts ' + day(r.start_day)) : '') : (r.last_day ? (past ? `<em class="ob-late">left ${day(r.last_day)}</em>` : 'last day ' + day(r.last_day)) : '');
+  return `<div class="ob-p ${r.status}" data-id="${r.id}">
+    <span class="ob-av" aria-hidden="true">${npEsc(initials(r.name))}</span>
+    <div class="ob-who"><b>${npEsc(r.name)}${r.email ? gwLink(r.email) : ''}${r.email && r.kind !== 'on' && gwReady() && gwOf(r.email)[0] === 'none' ? (gwByName(r.name) ? `<button type="button" class="ob-gw none ob-typo" data-fixmail="${r.id}" data-to="${npEsc(gwByName(r.name).e)}"${npTipAttr(`Google has ${gwByName(r.name).e} for this name. Click to use it; the receipt shows this address.`)}>Not in Google: use ${npEsc(gwByName(r.name).e)}?</button>` : `<span class="ob-gw none ob-typo"${npTipAttr('Google Workspace has no account at this address. Check the spelling; the receipt shows this address.')}>Not in Google</span>`) : ''}</b><span>${[kit ? kit.role : '', r.email, facName(r.facility), when].filter(Boolean).map(x => x.startsWith('<em') ? x : npEsc(x)).join(' · ')}</span>${r.notes && r.kind === 'on' ? `<p class="ob-note">${npEsc(r.notes)}</p>` : ''}</div>
+    <div class="ob-checks">${r.checks.map((c, i) => `<button type="button" class="ob-ck ${c.done_at ? 'on' : ''}" data-ck="${r.id}:${i}" aria-pressed="${!!c.done_at}"${npTipAttr(c.done_at ? `${c.label} ${c.verb || 'removed'} ${day(c.done_at)} by ${c.done_name || c.done_by}. Click to undo.` : `Mark ${c.label} ${c.verb || 'removed'}.`)}><i aria-hidden="true"></i>${npEsc(c.label)}${c.done_at ? `<small>${npEsc(first(c.done_name || c.done_by))} · ${day(c.done_at)}</small>` : ''}</button>`).join('')}</div>
+    <span class="ob-n ${d === n ? 'ok' : ''}">${d}/${n}</span>
+  </div>`;
+}
+function group(tid, list) {
+  const t = tix.get(+tid), all = list.every(r => r.status === 'done'), sent = list.every(r => r.receipt_sent_at);
+  const head = tid ? `<a class="ob-tk" href="/helpdesk/?open=${tid}">#${t ? t.number : tid}</a><span class="ob-gt">${npEsc(t ? (t.customer_name || t.customer_email || '') : '')}${t && t.subject ? ` · ${npEsc(t.subject)}` : ''}</span>` : '<span class="ob-gt">No ticket</span>';
+  const done = list.filter(r => r.status === 'done').length;
+  return `<section class="ob-g">
+    <div class="ob-gh"><span class="ob-mark" aria-hidden="true">${npSvg('badge')}</span>${head}<span class="ob-prog">${done} of ${list.length} done</span>
+      ${tid ? `<button type="button" class="pol-btn ${all && !sent ? 'primary' : ''}" data-rcpt="${tid}" ${all ? '' : 'disabled'}${npTipAttr(all ? (sent ? 'Receipt sent. Send it again?' : `Reply to ${t ? first(t.customer_name) : 'them'} on the ticket with what was ${ON() ? 'set up' : 'removed'}, when and by whom.`) : 'Ready when every check is done.')}>${sent ? 'Receipt sent ✓' : 'Send receipt'}</button>` : ''}
+      ${tid && !ON() && !sent && t && t.customer_email ? (acks.has(+tid) ? `<span class="ob-acked"${npTipAttr('The "we\'re on it" reply to ' + first(t.customer_name))}>${acks.get(+tid).done_at ? 'Told ' + npEsc(first(t.customer_name)) : 'Telling ' + npEsc(first(t.customer_name)) + ' ' + npEsc(atTxt(acks.get(+tid).send_at ? new Date(acks.get(+tid).send_at) : null))}</span>` : `<button type="button" class="pol-btn" data-ack="${tid}"${npTipAttr(`Reply to ${first(t.customer_name)} that we're on it. Outside business hours it waits until ${atTxt(openAt()) === 'now' ? 'you send it' : atTxt(openAt())}.`)}>Let ${npEsc(first(t.customer_name))} know</button>`) : ''}
+      <button type="button" class="ob-add" data-addto="${tid || ''}" aria-label="Add a person"${npTipAttr('Add another person to this one')}>+</button></div>
+    ${list.map(person).join('')}
+  </section>`;
+}
+function draw() {
+  recs = all.filter(r => (r.kind || 'off') === MODE);
+  const open = recs.filter(r => r.status === 'open' || (r.status === 'done' && r.ticket_id && recs.some(x => x.ticket_id === r.ticket_id && x.status === 'open')) || (r.status === 'done' && !r.receipt_sent_at && r.ticket_id));
+  const openIds = new Set(open.map(r => r.id));
+  const done = recs.filter(r => !openIds.has(r.id) && r.status === 'done' && (Date.now() - new Date(r.done_at)) < 30 * 864e5);
+  const byT = list => { const g = new Map(); list.forEach(r => { const k = r.ticket_id || 0; if (!g.has(k)) g.set(k, []); g.get(k).push(r); }); return [...g]; };
+  const people = recs.filter(r => r.status === 'open').length;
+  const late = recs.filter(r => r.status === 'open' && (ON() ? r.start_day && new Date(r.start_day + 'T08:00') < new Date() : r.last_day && new Date(r.last_day + 'T23:59') < new Date())).length;
+  document.getElementById('sum').innerHTML = ON() ? `<b>${people}</b> ${people === 1 ? 'new hire' : 'new hires'} being set up${late ? `<span>${late} already started</span>` : ''}`
+    : `<b>${people}</b> ${people === 1 ? 'person' : 'people'} with access still open${late ? `<span>${late} past their last day</span>` : ''}`;
+  document.getElementById('s-open').innerHTML = npSection('Open');
+  document.getElementById('open').innerHTML = open.length ? byT(open).map(([k, l]) => group(k, l)).join('') : `<p class="note">${ON() ? 'Nobody starting. Requests come in from My tickets (New hire), or start one here.' : 'Nobody waiting. Start one here, or from a ticket with Offboard.'}</p>`;
+  kitsDraw();
+  document.getElementById('s-done').innerHTML = done.length ? npSection('Done, last 30 days') : '';
+  document.getElementById('done').innerHTML = byT(done).map(([k, l]) => group(k, l)).join('');
+  document.querySelectorAll('[data-ck]').forEach(b => b.onclick = () => { const [id, i] = b.dataset.ck.split(':').map(Number); toggle(id, i); });
+  document.querySelectorAll('[data-rcpt]').forEach(b => b.onclick = () => receipt(+b.dataset.rcpt));
+  document.querySelectorAll('[data-addto]').forEach(b => b.onclick = () => newSheet(b.dataset.addto ? +b.dataset.addto : null, true));
+  document.querySelectorAll('[data-fixmail]').forEach(b => b.onclick = async () => {
+    const { error } = await sb.from('offboards').update({ email: b.dataset.to }).eq('id', +b.dataset.fixmail);
+    if (error) return npAsk({ title: 'Not saved', text: error.message, buttons: [['', 'OK', 1]] });
+    await load();
+  });
+  document.querySelectorAll('[data-ack]').forEach(b => b.onclick = async () => {
+    const tid = +b.dataset.ack, t = tix.get(tid), names = recs.filter(r => r.ticket_id === tid).map(r => r.name), body = ackText(t, names, (recs.find(r => r.ticket_id === tid) || {}).checks || CHECKS);
+    const a = await npAsk({ title: `Let ${first(t && t.customer_name)} know?`, text: body + `\n\nSends ${atTxt(openAt())}. You can edit or cancel it on the ticket.`, buttons: [['', 'Cancel'], ['go', atTxt(openAt()) === 'now' ? 'Send' : 'Schedule', 1]] });
+    if (a.pick !== 'go') return;
+    const { error } = await sendAck(tid, body);
+    if (error) return npAsk({ title: 'Not sent', text: error.message, buttons: [['', 'OK', 1]] });
+    await load();
+  });
+}
+async function toggle(id, i) {
+  const r = all.find(x => x.id === id); if (!r) return;
+  const c = r.checks[i], checks = r.checks.map(x => ({ ...x }));
+  if (c.done_at) {
+    const a = await npAsk({ title: `Undo ${c.label}?`, text: `Marked ${c.verb || 'removed'} by ${c.done_name || c.done_by}, ${day(c.done_at)}.`, buttons: [['', 'Keep it'], ['go', 'Undo', 1]] });
+    if (a.pick !== 'go') return;
+    Object.assign(checks[i], { done_at: null, done_by: null, done_name: null });
+  } else Object.assign(checks[i], { done_at: new Date().toISOString(), done_by: me().email, done_name: me().name });
+  const prev = r.checks; r.checks = checks; draw();
+  const { data, error } = await sb.from('offboards').update({ checks }).eq('id', id).select().single();
+  if (error) { r.checks = prev; draw(); return npAsk({ title: 'Not saved', text: error.message, buttons: [['', 'OK', 1]] }); }
+  Object.assign(r, data); draw();
+}
+// The receipt: one reply on the ticket listing each person and each system, with who did it and when
+async function receipt(tid) {
+  const list = recs.filter(r => r.ticket_id === tid && r.status === 'done'), t = tix.get(tid);
+  const body = `Hi ${first(t && t.customer_name)},\n\n${ON() ? `All set. Here's what's ready:` : `All done. Here's what was removed:`}\n\n` + list.map(r => `${r.name}${r.email ? ` (${r.email})` : ''}\n` + r.checks.map(c => `- ${c.label}: ${c.verb || 'removed'} ${day(c.done_at)} by ${c.done_name || c.done_by}`).join('\n')).join('\n\n') + `\n\n${ON() ? 'Let us know if they need anything else.' : 'Let us know if they had access anywhere else.'}`;
+  const sheet = document.getElementById('sheet'), box = document.getElementById('box');
+  sheet.hidden = false; document.body.classList.add('tk-noscroll');
+  box.innerHTML = `<div class="od-sh-head"><span class="ob-mark lg" aria-hidden="true">${npSvg('badge')}</span><div><div class="od-no">Ticket #${t ? t.number : tid}</div><h2 id="ob-title">Receipt to ${npEsc(t ? (t.customer_name || t.customer_email) : 'requester')}</h2></div><button type="button" class="tk-x od-x" id="x" aria-label="Close">×</button></div>
+    <p class="note">Goes out as your reply on the ticket. Edit anything first.</p>
+    <textarea class="pol-in ob-rc" id="rc" rows="14">${npEsc(body)}</textarea>
+    <label class="ob-close"><input type="checkbox" id="cl" checked> Close the ticket</label>
+    <p class="od-msg" id="msg" role="status"></p>
+    <div class="tk-btns"><button type="button" class="pol-btn" id="x2">Cancel</button><button type="button" class="pol-btn primary" id="go">Send reply</button></div>`;
+  const close = () => { sheet.hidden = true; document.body.classList.remove('tk-noscroll'); };
+  box.querySelector('#x').onclick = box.querySelector('#x2').onclick = close;
+  box.querySelector('#go').onclick = async () => {
+    const text = box.querySelector('#rc').value.trim(); if (!text) return;
+    box.querySelector('#go').disabled = true; box.querySelector('#msg').textContent = 'Sending…';
+    const rows = [{ ticket_id: tid, kind: 'reply', body: text }]; if (box.querySelector('#cl').checked) rows.push({ ticket_id: tid, kind: 'status', value: 'closed' });
+    for (const row of rows) { const { error } = await sb.from('ticket_actions').insert(row); if (error) { box.querySelector('#go').disabled = false; return box.querySelector('#msg').textContent = "Couldn't send: " + error.message; } }
+    await sb.from('offboards').update({ receipt_sent_at: new Date().toISOString() }).in('id', list.map(r => r.id));
+    close(); await load();
+  };
+}
+// New onboarding from Northpoint: a kit, a name and a start date (requests from My tickets arrive filled in)
+async function hireSheet(tid) {
+  const sheet = document.getElementById('sheet'), box = document.getElementById('box'), live = KITS.filter(k => k.active);
+  let t = null; if (tid) { const { data } = await sb.from('tickets').select('id,number,subject,customer_name,threads').eq('id', tid).maybeSingle(); t = data; }
+  const asked = t ? (t.threads || []).filter(h => h.type === 'customer' && h.by_type === 'customer' && h.body).sort((a, b) => new Date(a.at) - new Date(b.at)) : [];
+  sheet.hidden = false; document.body.classList.add('tk-noscroll');
+  box.innerHTML = `<div class="od-sh-head"><span class="ob-mark lg" aria-hidden="true">${npSvg('badge')}</span><div><div class="od-no">${t ? `Ticket #${t.number}` : 'No ticket'}</div><h2 id="ob-title">Onboard</h2></div><button type="button" class="tk-x od-x" id="x" aria-label="Close">×</button></div>
+    ${t ? `<p class="note ob-subj">${npEsc(t.customer_name || '')}: ${npEsc(t.subject || '')}</p>` : ''}
+    ${asked.length ? `<details class="ob-asked" open><summary>What they asked</summary><div class="ob-asked-b">${asked.map(h => npEsc(h.body)).join('<hr>')}</div></details>` : ''}
+    <form class="od-form" id="f" novalidate>
+      <label><span>Role</span><select class="pol-in" name="kit">${live.length ? live.map(k => `<option value="${k.id}">${npEsc(k.role)}</option>`).join('') : '<option value="">No kits yet</option>'}</select></label>
+      <p class="note ob-cl" id="kl"></p>
+      <div class="ob-row ob-hire"><input class="pol-in" name="name" placeholder="Full name" autocomplete="off"><input class="pol-in" name="start" type="date" aria-label="Start date"></div>
+      <label><span>Facility</span><select class="pol-in" name="facility"><option value="">None</option>${facs.map(f => `<option value="${f.id}">${npEsc(f.name)}</option>`).join('')}</select></label>
+      <p class="od-msg" id="msg" role="status"></p>
+      <div class="tk-btns"><button type="button" class="pol-btn" id="x2">Cancel</button><button type="submit" class="pol-btn primary">Start</button></div>
+    </form>`;
+  const close = () => { sheet.hidden = true; document.body.classList.remove('tk-noscroll'); if (P.has('ticket')) history.replaceState(null, '', location.pathname + (ON() ? '?mode=on' : '')); };
+  box.querySelector('#x').onclick = box.querySelector('#x2').onclick = close;
+  const kitSel = box.querySelector('[name=kit]'), showKit = () => { const k = KITS.find(x => x.id === +kitSel.value); box.querySelector('#kl').textContent = k ? k.checks.map(c => c.label).join(' · ') : 'Make a kit first, under Kits.'; };
+  kitSel.onchange = showKit; showKit(); box.querySelector('[name=name]').focus();
+  box.querySelector('#f').onsubmit = async e => {
+    e.preventDefault();
+    const k = KITS.find(x => x.id === +kitSel.value), name = box.querySelector('[name=name]').value.trim(), start = box.querySelector('[name=start]').value || null, msg = box.querySelector('#msg');
+    if (!k) return msg.textContent = 'Pick a role.'; if (!name) return msg.textContent = 'Add their name.';
+    const checks = k.checks.map(c => ({ label: c.label, verb: 'done', done_at: null, done_by: null, done_name: null }));
+    const { error } = await sb.from('offboards').insert({ kind: 'on', kit_id: k.id, name, start_day: start, facility: box.querySelector('[name=facility]').value || null, ticket_id: tid || null, checks });
+    if (error) return msg.textContent = "Couldn't save: " + error.message;
+    if (tid) await sb.from('ticket_actions').insert({ ticket_id: tid, kind: 'note', body: `Onboarding started in Northpoint for ${name} (${k.role} kit): ${k.checks.map(c => c.label).join(', ')}.` });
+    close(); await load();
+  };
+}
+// Kits: one per role. The owner (a department head) edits the steps from My tickets; IT can edit any here.
+function kitsDraw() {
+  const el = document.getElementById('kits'), sec = document.getElementById('s-kits');
+  if (!ON()) { el.innerHTML = sec.innerHTML = ''; return; }
+  sec.innerHTML = npSection(`Kits · ${KITS.filter(k => k.active).length}`).replace('</div>', `<button type="button" class="fh-vstart" id="newkit">+ Kit</button></div>`);
+  el.innerHTML = KITS.length ? KITS.map(k => `<button type="button" class="ob-kit${k.active ? '' : ' off'}" data-kit="${k.id}"><b>${npEsc(k.role)}</b><span>${k.checks.length} steps · ${k.owner_name || k.owner_email ? 'kept by ' + npEsc(k.owner_name || k.owner_email) : '<em>no owner yet</em>'}${k.active ? '' : ' · retired'}</span><small>${k.updated_by && k.updated_by !== 'seed: ticket #31404' ? `Changed ${day(k.updated_at)} by ${npEsc(first(k.updated_by))}` : `Since ${day(k.created_at)}`}</small></button>`).join('')
+    : '<p class="note">No kits yet. Make one per role, then give it to the department head who knows the job.</p>';
+  el.querySelectorAll('[data-kit]').forEach(b => b.onclick = () => kitSheet(KITS.find(k => k.id === +b.dataset.kit)));
+  document.getElementById('newkit').onclick = () => kitSheet(null);
+}
+function kitSheet(k) {
+  const sheet = document.getElementById('sheet'), box = document.getElementById('box');
+  sheet.hidden = false; document.body.classList.add('tk-noscroll');
+  box.innerHTML = `<div class="od-sh-head"><span class="ob-mark lg" aria-hidden="true">${npSvg('badge')}</span><div><div class="od-no">Kit</div><h2 id="ob-title">${k ? npEsc(k.role) : 'New kit'}</h2></div><button type="button" class="tk-x od-x" id="x" aria-label="Close">×</button></div>
+    <form class="od-form" id="f" novalidate>
+      <label><span>Role</span><input class="pol-in" name="role" maxlength="80" placeholder="Accounts Payable, Admissions, DON…" value="${npEsc(k ? k.role : '')}"></label>
+      <label><span>Owner</span><input class="pol-in" name="owner" type="email" list="kit-owners" placeholder="Department head's email" autocomplete="off" value="${npEsc(k ? k.owner_email || '' : '')}"></label>
+      <p class="note">They see it on My tickets under My kits, and can change the steps themselves.</p>
+      <label><span>Steps, one per line</span><textarea class="pol-in" name="steps" rows="12">${npEsc(k ? k.checks.map(c => c.label).join('\n') : '')}</textarea></label>
+      ${k ? `<label class="ob-close"><input type="checkbox" name="active" ${k.active ? 'checked' : ''}> In use (shows on New hire)</label>` : ''}
+      <datalist id="kit-owners">${dir.slice(0, 4000).map(p => `<option value="${npEsc(p.e)}">${npEsc(p.n || '')}</option>`).join('')}</datalist>
+      <p class="od-msg" id="msg" role="status"></p>
+      <div class="tk-btns"><button type="button" class="pol-btn" id="x2">Cancel</button><button type="submit" class="pol-btn primary">Save</button></div>
+    </form>`;
+  const close = () => { sheet.hidden = true; document.body.classList.remove('tk-noscroll'); };
+  box.querySelector('#x').onclick = box.querySelector('#x2').onclick = close;
+  box.querySelector('[name=role]').focus();
+  box.querySelector('#f').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, msg = box.querySelector('#msg'), role = f.role.value.trim(), owner = f.owner.value.trim().toLowerCase();
+    const checks = f.steps.value.split('\n').map(x => x.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, '').trim()).filter(Boolean).slice(0, 40).map(label => ({ label }));
+    if (!role) return msg.textContent = 'Name the role.'; if (!checks.length) return msg.textContent = 'Add at least one step.';
+    const p = dir.find(d => d.e === owner);
+    const row = { role, owner_email: owner || null, owner_name: owner ? (p && p.n) || (k && k.owner_email === owner ? k.owner_name : null) : null, checks, updated_at: new Date().toISOString(), updated_by: me().email, ...(k ? { active: f.active.checked } : {}) };
+    const { error } = k ? await sb.from('kits').update(row).eq('id', k.id) : await sb.from('kits').insert(row);
+    if (error) return msg.textContent = "Couldn't save: " + error.message;
+    close(); await load();
+  };
+}
+// New offboarding: a ticket (optional), a facility, and one row per person
+// "We're on it": a personal reply when an offboarding starts. Outside business hours it waits for the start of the next workday.
+const andList = a => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+const inHours = (d = new Date()) => NP_HOURS.days.includes(d.getDay()) && d.getHours() >= NP_HOURS.start && d.getHours() < NP_HOURS.end;
+const openAt = (from = new Date()) => { if (inHours(from)) return null; const d = new Date(from); d.setHours(NP_HOURS.start, 0, 0, 0); if (d <= from) d.setDate(d.getDate() + 1);
+  while (!NP_HOURS.days.includes(d.getDay())) d.setDate(d.getDate() + 1); return d; };
+const atTxt = d => !d ? 'now' : (d.toDateString() === new Date(Date.now() + 864e5).toDateString() ? 'tomorrow' : d.toDateString() === new Date().toDateString() ? 'today' : d.toLocaleDateString('en-US', { weekday: 'long' })) + ' at ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const ackText = (t, names, checks = CHECKS) => `Hi ${first(t && t.customer_name)},\n\nWe're on it. We've started removing ${andList(checks.map(c => c.label))} access for ${andList(names)}.\n\nYou'll get a confirmation with the details once ${names.length > 1 ? "they're all" : "it's"} done.`;
+async function sendAck(tid, body) {
+  const at = openAt();
+  return sb.from('ticket_actions').insert({ ticket_id: tid, kind: 'reply', body, ...(at ? { send_at: at.toISOString() } : {}), data: { ack: true } });
+}
+async function newSheet(tid, adding) {
+  const sheet = document.getElementById('sheet'), box = document.getElementById('box');
+  let t = null; if (tid) { const { data } = await sb.from('tickets').select('id,number,subject,customer_name,customer_email,location,threads').eq('id', tid).maybeSingle(); t = data; }
+  const m = t && String(t.location || '').match(/^\s*(\d+)/), fac = m ? String(+m[1]) : (recs.find(r => r.ticket_id === tid) || {}).facility || '';
+  sheet.hidden = false; document.body.classList.add('tk-noscroll');
+  // What they asked, and who it names: every email in their messages, plus directory names written out in full
+  const asked = t ? (t.threads || []).filter(h => h.type === 'customer' && h.by_type === 'customer' && h.body).sort((a, b) => new Date(a.at) - new Date(b.at)) : [];
+  const found = adding ? [] : (() => {
+    const out = new Map(), skip = new Set([String(t && t.customer_email || '').toLowerCase()]);
+    for (const h of asked) {
+      const body = String(h.body);
+      for (const line of body.split(/\n/)) for (const m of line.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g)) {
+        const e = m[0].toLowerCase(); if (skip.has(e) || out.has(e) || /^(it|it_alerts|it_logs|security|support|no-?reply)@/.test(e)) continue;
+        const before = line.slice(0, m.index).replace(/[<(:,|–—-]+\s*$/, '').trim();
+        const guess = /^[A-Za-z][A-Za-z.'’-]*( [A-Za-z][A-Za-z.'’-]*){0,3}$/.test(before) ? before : '';
+        let [st, p] = gwOf(e), said = '';
+        // Not found as written: a renamed suspended account (rcamaing_sus2024@), or the same person by name
+        if (st === 'none') { const [lp, dom] = e.split('@'), ren = [...gw.sus.values()].find(x => x.e.endsWith('@' + dom) && x.e.startsWith(lp + '_sus')) || gwByName(guess);
+          if (ren && !out.has(ren.e)) { said = e; p = ren; st = gwOf(ren.e)[0]; } }
+        out.set(p && said ? p.e : e, { name: (st !== 'alias' && p && p.n) || guess, email: p && said ? p.e : e, st, said });
+      }
+      // Names written out in full: active, moved to ~Former, or already suspended
+      const low = ' ' + body.toLowerCase().replace(/[^a-z0-9@.'’ -]+/g, ' ').replace(/\s+/g, ' ') + ' ', me2 = String(t.customer_name || '').toLowerCase();
+      for (const [st, m] of [['active', gw.people], ['former', gw.former], ['suspended', gw.sus]]) for (const d of m.values()) {
+        const n = String(d.n || '').toLowerCase(); if (n.includes(' ') && n.length > 5 && !skip.has(d.e) && !out.has(d.e) && low.includes(' ' + n + ' ') && n !== me2) out.set(d.e, { name: d.n, email: d.e, st }); }
+      // A list of names ("Mandy Robbins, Leanne Ostern, Richard Halaka"): once one is a known person, the others are people too, even with no Google account
+      for (const m of body.matchAll(/(?:[A-Z][a-z'’-]+ [A-Z][A-Za-z'’-]+(?:,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)){1,}[A-Z][a-z'’-]+ [A-Z][A-Za-z'’-]+/g)) {
+        const names = m[0].split(/,\s*(?:and\s+)?|\s+and\s+|\s*&\s*/).map(x => x.trim()).filter(Boolean), known = new Set([...out.values()].map(x => String(x.name).toLowerCase()));
+        if (!names.some(x => known.has(x.toLowerCase()))) continue;
+        for (const x of names) if (!known.has(x.toLowerCase()) && x.toLowerCase() !== me2) out.set('name:' + x.toLowerCase(), { name: x, email: '', st: 'none' });
+      }
+    }
+    return [...out.values()].slice(0, 20);
+  })();
+  const gwSay = e => { const [st, q] = gwOf(e); return st === 'alias' ? `Now an alias on ${q.n || q.to}'s account. Remove it if they shouldn't get this mail.` : GW_TIP[st]; };
+  // Typed an email Google doesn't know? Offer the account that matches their name
+  const gwNote = p => {
+    if (!p.email) return p.name ? `<span class="ob-gw none">No Google account under this name. They may never have had one; check PCC.</span>` : '';
+    const st = p.st || gwOf(p.email)[0], alt = st === 'none' ? gwByName(p.name) : null;
+    if (alt) return `<span class="ob-gw none">Not found as typed. Did you mean</span><button type="button" class="ob-gadm" data-use="${npEsc(alt.e)}">${npEsc(alt.e)}</button><span class="ob-gw ${gwOf(alt.e)[0]}">${npEsc(GW_TIP[gwOf(alt.e)[0]])}</span>`;
+    return `<span class="ob-gw ${st}">${npEsc(p.said ? `Ticket said ${p.said}. ` : '')}${npEsc(gwSay(p.email))}</span>${gwLink(p.email)}`;
+  };
+  const row = (p = {}) => `<div class="ob-row"><input class="pol-in" data-k="name" list="ob-names" placeholder="Full name" autocomplete="off" value="${npEsc(p.name || '')}"><input class="pol-in" data-k="email" type="email" list="ob-emails" placeholder="Email" autocomplete="off" value="${npEsc(p.email || '')}"><input class="pol-in" data-k="last_day" type="date" aria-label="Last day"><button type="button" class="od-rm" data-rm aria-label="Remove">×</button><div class="ob-gwline">${gwNote(p)}</div></div>`;
+  box.innerHTML = `<div class="od-sh-head"><span class="ob-mark lg" aria-hidden="true">${npSvg('badge')}</span><div><div class="od-no">${t ? `Ticket #${t.number}` : 'No ticket'}</div><h2 id="ob-title">${adding ? 'Add people' : 'Offboard'}</h2></div><button type="button" class="tk-x od-x" id="x" aria-label="Close">×</button></div>
+    ${t ? `<p class="note ob-subj">${npEsc(t.customer_name || '')}: ${npEsc(t.subject || '')}</p>` : ''}
+    ${asked.length ? `<details class="ob-asked"${adding ? '' : ' open'}><summary>What they asked</summary><div class="ob-asked-b">${asked.map(h => npEsc(h.body)).join('<hr>')}</div></details>` : ''}
+    <form class="od-form" id="f" novalidate>
+      <label><span>Facility</span><select class="pol-in" name="facility"><option value="">None</option>${facs.map(f => `<option value="${f.id}" ${String(f.id) === fac ? 'selected' : ''}>${npEsc(f.name)}</option>`).join('')}</select></label>
+      <div class="od-sec">Who's leaving</div>
+      ${found.length ? `<p class="note ob-found">Filled in from the ticket. Check them, then Start.</p>` : ''}
+      <div class="ob-rows" id="rows">${found.length ? found.map(p => row(p)).join('') : row()}</div>
+      <div><button type="button" class="pol-btn" id="more">+ Person</button></div>
+      <div class="od-sec">Checklist for each</div>
+      <p class="note ob-cl">${CHECKS.map(c => npEsc(c.label)).join(' · ')}${npCan(NP_OWNER) ? ' · <a href="/settings/">change in Settings</a>' : ''}</p>
+      ${t && !adding && t.customer_email ? `<div class="od-sec">${npEsc(first(t.customer_name))}</div>
+      <label class="ob-ack"><input type="checkbox" id="ack" checked><span><b>Let ${npEsc(first(t.customer_name))} know we're on it</b><small>Sends ${npEsc(atTxt(openAt()))}, as a reply from you. Edit or cancel it on the ticket until then.</small></span></label>
+      <div class="ob-ackp" id="ackp"></div>` : ''}
+      <datalist id="ob-names">${dir.slice(0, 4000).map(p => p.n ? `<option value="${npEsc(p.n)}">${npEsc(p.e)}</option>` : '').join('')}</datalist>
+      <datalist id="ob-emails">${dir.slice(0, 4000).map(p => `<option value="${npEsc(p.e)}">${npEsc(p.n || '')}</option>`).join('')}</datalist>
+      <p class="od-msg" id="msg" role="status"></p>
+      <div class="tk-btns"><button type="button" class="pol-btn" id="x2">Cancel</button><button type="submit" class="pol-btn primary">Start</button></div>
+    </form>`;
+  const close = () => { sheet.hidden = true; document.body.classList.remove('tk-noscroll'); if (P.has('ticket')) history.replaceState(null, '', location.pathname); };
+  box.querySelector('#x').onclick = box.querySelector('#x2').onclick = close;
+  const wire = () => box.querySelectorAll('.ob-row').forEach(r => {
+    const n = r.querySelector('[data-k=name]'), e = r.querySelector('[data-k=email]');
+    const note = () => { const g = r.querySelector('.ob-gwline'); g.innerHTML = gwNote({ name: n.value.trim(), email: e.value.trim().toLowerCase() });
+      g.querySelectorAll('[data-use]').forEach(b => b.onclick = () => { e.value = b.dataset.use; note(); }); };
+    n.onchange = () => { const p = dir.find(d => (d.n || '').toLowerCase() === n.value.trim().toLowerCase()) || (!e.value && gwByName(n.value)); if (p && !e.value) e.value = p.e; note(); };
+    e.onchange = () => { const p = dir.find(d => d.e === e.value.trim().toLowerCase()); if (p && p.n && !n.value) n.value = p.n; note(); };
+    note();
+    r.querySelector('[data-rm]').onclick = () => { if (box.querySelectorAll('.ob-row').length > 1) r.remove(); };
+  });
+  wire();
+  const names = () => [...box.querySelectorAll('.ob-row [data-k=name]')].map(i => i.value.trim()).filter(Boolean);
+  const preview = () => { const el = box.querySelector('#ackp'), on = box.querySelector('#ack'); if (!el) return; el.hidden = !on.checked; el.textContent = names().length ? ackText(t, names()) : 'Add who is leaving to see the message.'; };
+  box.querySelector('#rows').addEventListener('input', preview); box.querySelector('#rows').addEventListener('change', preview);
+  if (box.querySelector('#ack')) { box.querySelector('#ack').onchange = preview; preview(); }
+  box.querySelector('#more').onclick = () => { box.querySelector('#rows').insertAdjacentHTML('beforeend', row()); wire(); preview(); [...box.querySelectorAll('[data-k=name]')].pop().focus(); };
+  if (!found.length) box.querySelector('[data-k=name]').focus();
+  box.querySelector('#f').onsubmit = async e => {
+    e.preventDefault();
+    const facility = box.querySelector('[name=facility]').value || null;
+    const people = [...box.querySelectorAll('.ob-row')].map(r => ({ name: r.querySelector('[data-k=name]').value.trim(), email: r.querySelector('[data-k=email]').value.trim().toLowerCase() || null, last_day: r.querySelector('[data-k=last_day]').value || null })).filter(p => p.name);
+    if (!people.length) return box.querySelector('#msg').textContent = 'Add at least one name.';
+    const checks = CHECKS.map(c => ({ key: c.key, label: c.label, verb: c.verb || 'removed', done_at: null, done_by: null, done_name: null }));
+    const { error } = await sb.from('offboards').insert(people.map(p => ({ ...p, facility, ticket_id: tid || null, checks })));
+    if (error) return box.querySelector('#msg').textContent = "Couldn't save: " + error.message;
+    if (tid && !adding) await sb.from('ticket_actions').insert({ ticket_id: tid, kind: 'note', body: `Offboarding started in Northpoint for ${people.map(p => p.name).join(', ')}: ${CHECKS.map(c => c.label).join(', ')}.` });
+    if (tid && !adding && box.querySelector('#ack') && box.querySelector('#ack').checked) await sendAck(tid, ackText(t, people.map(p => p.name)));
+    if (tid && !adding) await takeTicket(tid).catch(() => {});
+    close(); await load();
+  };
+}
+async function load() {
+  const [{ data, error }, { data: k }] = await Promise.all([sb.from('offboards').select('*').neq('status', 'cancelled').order('created_at', { ascending: true }).limit(1000), sb.from('kits').select('*').order('role')]);
+  if (error) { document.getElementById('open').innerHTML = `<p class="note">${npEsc(error.message)}</p>`; return; }
+  all = data; KITS = k || [];
+  const ids = [...new Set(all.map(r => r.ticket_id).filter(Boolean))].filter(id => !tix.has(id));
+  if (ids.length) { const { data: t } = await sb.from('tickets').select('id,number,subject,customer_name,customer_email').in('id', ids); (t || []).forEach(x => tix.set(x.id, x)); }
+  const tids = [...new Set(all.map(r => r.ticket_id).filter(Boolean))];
+  acks = new Map(); if (tids.length) { const { data: a } = await sb.from('ticket_actions').select('ticket_id,send_at,done_at,error').eq('kind', 'reply').in('ticket_id', tids).contains('data', { ack: true }); (a || []).filter(x => !x.error).forEach(x => acks.set(x.ticket_id, x)); }
+  draw();
+}
+document.getElementById('new').onclick = () => ON() ? hireSheet(null) : newSheet(null);
+document.getElementById('sheet').onclick = e => { if (e.target.id === 'sheet') { e.target.hidden = true; document.body.classList.remove('tk-noscroll'); } };
+addEventListener('keydown', e => { const sh = document.getElementById('sheet'); if (e.key === 'Escape' && !sh.hidden && !document.querySelector('.np-ask')) { sh.hidden = true; document.body.classList.remove('tk-noscroll'); } });
+(async () => {
+  if (!NP_HOSTED) { document.getElementById('open').innerHTML = '<p class="note">Offboarding lives on the hosted site (northpoint.nacsi.co).</p>'; return; }
+  sb = await npSb();
+  const [f, d, c] = await Promise.all([npData('facilities'), npStoreGet('directory'), npOffChecks()]);
+  facs = (f || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name))); dir = (d && d.people) || []; CHECKS = c;
+  gw = { people: new Map(dir.map(p => [p.e, p])), former: new Map(((d && d.former) || []).map(p => [p.e, p])), sus: new Map(((d && d.suspended) || []).map(p => [p.e, p])), alias: new Map(((d && d.aliases) || []).map(p => [p.e, p])) };
+  await load();
+  if (P.get('ticket')) { const tid = +P.get('ticket'); ON() ? hireSheet(tid) : newSheet(tid, all.some(r => r.ticket_id === tid && r.kind !== 'on')); }
+  let tm; sb.channel('offboards').on('postgres_changes', { event: '*', schema: 'public', table: 'offboards' }, () => { clearTimeout(tm); tm = setTimeout(load, 500); }).subscribe();
+})();
+
+</script>
+</body>
+</html>

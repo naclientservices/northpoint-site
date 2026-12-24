@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Found by IT · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="pl-stats mt-tiles animate-2" id="tiles"></div>
+      <div id="s-open"></div><div id="open"></div>
+      <div id="s-done"></div><div id="done"></div>
+      <p class="note mt-foot" id="foot"></p>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('helpdesk');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Found by IT', desc: 'x', eyebrow: 'IT' });
+document.querySelector('#np-ph-text p').innerHTML = `Problems IT spotted before anyone reported them. ${NP_FOUND_DAYS} workdays to resolve. Mark one from its ticket on <a href="/helpdesk/">Tickets</a>.`;
+npCrumbs([{ label: 'Tickets', href: '/helpdesk/' }, { label: 'Found by IT' }]);
+const DAYH = () => NP_HOURS.end - NP_HOURS.start, F = NP_FOUND_DAYS, at = iso => iso ? +new Date(iso) : NaN;
+const biz = (a, b) => npBizMin(a, b) * 60000;
+const bizNet = (t, a, b) => Math.max(0, biz(a, b) - (t.paused || []).reduce((n, [ps, pe]) => {
+  const lo = Math.max(+new Date(ps), +new Date(a)), hi = Math.min(+new Date(pe || Date.now()), +new Date(b));
+  return hi > lo ? n + biz(lo, hi) : n; }, 0));
+const wd = ms => Math.round(ms / (DAYH() * 3600e3) * 10) / 10;   // business ms -> workdays, one decimal
+const wdTxt = x => x + (x === 1 ? ' workday' : ' workdays');
+const med = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const loc = l => { const p = String(l || '').split(' - '); return p.length > 1 ? p[1] : String(l || ''); };
+const fc = t => t.first_closed_at || t.closed_at;
+function draw(T, found) {
+  const open = T.filter(t => t.status === 'active' || t.status === 'pending'), done = T.filter(t => t.status === 'closed' && fc(t));
+  const took = done.map(t => bizNet(t, t.created_at, fc(t))), onTime = took.filter(x => x <= F * DAYH() * 3600e3).length;
+  const used = t => bizNet(t, t.created_at, Date.now()), late = open.filter(t => used(t) > F * DAYH() * 3600e3).length;
+  const tile = (k, v, sub) => `<div class="v2-card mt-tile"><div class="mt-k">${npEsc(k)}</div><div class="pl-big">${npEsc(String(v))}</div><div class="sub">${npEsc(sub)}</div></div>`;
+  document.getElementById('tiles').innerHTML =
+    tile('Open', open.length, late ? `${late} past ${F} workdays` : `none past ${F} workdays`) +
+    tile('Closed', done.length, 'since marking began') +
+    tile(`Within ${F} workdays`, done.length ? Math.round(100 * onTime / done.length) + '%' : '–', done.length ? `${onTime} of ${done.length} closed` : 'None closed yet') +
+    tile('Resolution', took.length ? wdTxt(wd(med(took))) : '–', 'median, business time, Pending left out');
+  const by = t => { const f = found[t.id] || {}; return f.by ? String(f.by).split('@')[0] : ''; };
+  document.getElementById('s-open').innerHTML = npSection(`Open (${open.length})`);
+  const orows = open.map(t => { const u = wd(used(t)); return { ...t, used: u, left: Math.round((F - u) * 10) / 10 }; }).sort((x, y) => x.left - y.left);
+  if (orows.length) npTable(document.getElementById('open'), orows, [
+    { key: 'number', label: '#', render: t => `<a href="/helpdesk/?n=${t.number}">${t.number}</a>` }, { key: 'subject', label: 'Subject' },
+    { key: 'customer_name', label: 'For', render: t => npEsc(t.customer_name || t.customer_email || '–') },
+    { key: 'fac', label: 'Facility', render: t => npEsc(loc(t.location) || '–') },
+    { key: 'assignee_name', label: 'Tech', render: t => npEsc(t.assignee_name || 'Unassigned') },
+    { key: 'left', label: 'Left', render: t => t.left >= 0 ? `<span class="${t.left < 3 ? 'fd-warn' : ''}">${wdTxt(t.left)}</span>` : `<span class="fd-late">${wdTxt(-t.left)} late</span>` }], { search: false });
+  else document.getElementById('open').innerHTML = '<p class="note">Nothing open. Mark a ticket Found by IT from Tickets, or tick Found by IT on New ticket.</p>';
+  document.getElementById('s-done').innerHTML = done.length ? npSection('Closed') : '';
+  const drows = done.map(t => ({ ...t, took: wd(bizNet(t, t.created_at, fc(t))) })).sort((x, y) => at(fc(y)) - at(fc(x))).slice(0, 25);
+  if (drows.length) npTable(document.getElementById('done'), drows, [
+    { key: 'number', label: '#', render: t => `<a href="/helpdesk/?n=${t.number}">${t.number}</a>` }, { key: 'subject', label: 'Subject' },
+    { key: 'assignee_name', label: 'Tech', render: t => npEsc(t.assignee_name || '–') },
+    { key: 'took', label: 'Took', render: t => `<span class="${t.took > F ? 'fd-late' : ''}">${wdTxt(t.took)}</span>` },
+    { key: 'by', label: 'Found by', render: t => npEsc(by(t) || '–') }], { search: false });
+  document.getElementById('foot').innerHTML = `Business hours only (${npEsc(npHoursText())}). Time in Pending does not count. These tickets are left out of <a href="/helpdesk/metrics.html">Helpdesk metrics</a>.`;
+}
+(async () => {
+  await npHoursLoad();
+  if (!NP_HOSTED) { document.getElementById('tiles').innerHTML = '<p class="note">Found by IT shows on the hosted site (northpoint.nacsi.co).</p>'; return; }
+  const sb = await npSb(), found = await npFoundLoad(), ids = Object.keys(found).map(Number).filter(Boolean);
+  let T = [];
+  if (ids.length) {
+    const { data, error } = await sb.from('tickets').select('id,number,subject,status,customer_name,customer_email,assignee_name,location,created_at,closed_at,first_closed_at,paused').in('id', ids);
+    if (error) { document.getElementById('tiles').innerHTML = `<p class="note">${npEsc(error.message)}</p>`; return; }
+    T = (data || []).filter(t => t.status !== 'spam');
+  }
+  draw(T, found);
+})();
+
+</script>
+</body>
+</html>

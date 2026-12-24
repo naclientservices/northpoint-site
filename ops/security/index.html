@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="bt-bar animate-2"><div class="bt-sum" id="sum"></div></div>
+      <div class="bt-list" id="list"><p class="note">Loading…</p></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('security');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Security', desc: 'Open security alerts from TPx and Google.', eyebrow: 'IT' });
+npCrumbs([{ label: 'Security' }]);
+const FS_LINK = id => `http://freescout.nahc.com/conversation/${id}`;
+const LEVELS = [['critical', 'Critical'], ['look', 'Needs a look'], ['routine', 'Routine']];
+let sb, rows = [], gone = new Set(), more = new Set();
+const ago = iso => { const m = (Date.now() - new Date(iso)) / 60000; return m < 60 ? Math.max(1, Math.round(m)) + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd'; };
+// Same alert on the same device = one line with a count
+function groups() {
+  const g = new Map();
+  rows.filter(r => !gone.has(r.id)).forEach(r => {
+    const a = npSecRead(r), k = [a.level, a.src, a.title, a.where].join('|');
+    if (!g.has(k)) g.set(k, { ...a, k, items: [] }); g.get(k).items.push(r);
+  });
+  const out = [...g.values()]; out.forEach(x => x.items.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
+  return out.sort((a, b) => new Date(b.items[0].created_at) - new Date(a.items[0].created_at));
+}
+function line(x) {
+  const n = x.items.length, show = more.has(x.k) ? x.items : x.items.slice(0, 4);
+  const sub = [x.src, x.where, n > 1 ? `first ${ago(x.items[n - 1].created_at)} ago` : ''].filter(Boolean).join(' · ');
+  return `<li><span class="bt-sub"><b>${npEsc(x.title)}${n > 1 ? ` <em class="sc-x">×${n}</em>` : ''}</b><small>${npEsc(sub)}</small>
+      <span class="sc-nums">${show.map(r => `<a href="${FS_LINK(r.id)}" target="_blank" rel="noopener"${npTipAttr('Opens in FreeScout. NACS network only.')}>#${r.number}</a>`).join('')}${n > show.length ? `<button type="button" class="bt-more" data-more="${npEsc(x.k)}">+${n - show.length}</button>` : ''}</span></span>
+    <span class="bt-age">${ago(x.items[0].created_at)}</span>
+    <span class="bt-acts"><button type="button" class="tk-tool" data-close="${npEsc(x.k)}">Close${n > 1 ? ' all ' + n : ''}</button></span></li>`;
+}
+function draw() {
+  const G = groups(), n = G.reduce((a, x) => a + x.items.length, 0);
+  document.getElementById('sum').innerHTML = n ? `<b>${n}</b> open` : '';
+  const L = document.getElementById('list');
+  L.innerHTML = G.length ? LEVELS.map(([lv, label]) => { const l = G.filter(x => x.level === lv); if (!l.length) return '';
+    return `<section class="v2-card bt-g sc-${lv}"><div class="bt-gh"><span class="bt-n">${l.reduce((a, x) => a + x.items.length, 0)}</span><div class="bt-who"><b>${label}</b></div></div><ul class="bt-items">${l.map(line).join('')}</ul></section>`; }).join('')
+    : '<div class="v2-card bt-empty"><b>Nothing open.</b></div>';
+  L.querySelectorAll('[data-more]').forEach(b => b.onclick = () => { more.add(b.dataset.more); draw(); });
+  L.querySelectorAll('[data-close]').forEach(b => b.onclick = async () => {
+    const x = G.find(y => y.k === b.dataset.close); if (!x) return;
+    const r = await npAsk({ title: x.items.length > 1 ? `Close all ${x.items.length}?` : 'Close it?', text: x.title, input: 'What did you find? (saved as a note)', buttons: [['', 'Cancel'], ['go', 'Close', 1]] });
+    if (r.pick === 'go') close(x.items.map(y => y.id), r.value);
+  });
+}
+async function close(ids, note) {
+  ids.forEach(id => gone.add(id)); draw();
+  // Note first: the relay works through these in order
+  const acts = ids.flatMap(id => [...(note ? [{ ticket_id: id, kind: 'note', value: null, body: note, data: { bots: true } }] : []), { ticket_id: id, kind: 'status', value: 'closed', body: null, data: { bots: true } }]);
+  const { error } = await sb.from('ticket_actions').insert(acts);
+  if (error) { ids.forEach(id => gone.delete(id)); draw(); npAsk({ title: 'Not sent', text: error.message, buttons: [['', 'OK', 1]] }); }
+}
+async function load() {
+  const { data, error } = await sb.from('bot_tickets').select('*').in('from_email', NP_SEC_SENDERS).order('created_at', { ascending: false }).limit(2000);
+  if (error) { document.getElementById('list').innerHTML = `<p class="note">${npEsc(error.message)}</p>`; return; }
+  rows = data; gone = new Set([...gone].filter(id => rows.some(r => r.id === id))); draw();
+}
+(async () => {
+  if (!NP_HOSTED) { document.getElementById('list').innerHTML = '<p class="note">Security alerts live on the hosted site (northpoint.nacsi.co).</p>'; return; }
+  sb = await npSb(); await load();
+  let t; sb.channel('security').on('postgres_changes', { event: '*', schema: 'public', table: 'bot_tickets' }, () => { clearTimeout(t); t = setTimeout(load, 800); }).subscribe();
+})();
+
+</script>
+</body>
+</html>

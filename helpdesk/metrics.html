@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Helpdesk metrics · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="pl-stats mt-tiles animate-2" id="tiles"></div>
+      <div id="s-drop"></div><div class="mt-bybar animate-3" id="dropbar"></div><div class="v2-card mt-chart mt-drop animate-3" id="drop"></div><div class="mt-leg" id="dropleg"></div>
+      <div id="s-trend"></div><div class="v2-card mt-chart animate-3" id="trend"></div>
+      <div id="s-q"></div><div id="quarters"></div>
+      <div id="s-by"></div><div class="mt-bybar animate-3" id="bybar"></div><div id="by"></div>
+      <div id="s-hs"></div><div id="hs"></div>
+      <div id="s-old"></div><div id="old"></div>
+      <p class="note mt-foot" id="foot"></p>
+
+    </div>
+  </div>
+</div>
+<script src="/assets/fire.js"></script>
+<script>
+npShell('helpdesk');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Helpdesk metrics', desc: 'x', eyebrow: 'IT' });
+document.querySelector('#np-ph-text p').innerHTML = 'From the same tickets as <a href="/helpdesk/">Tickets</a>. Live.';
+const SPANS = { week: [7, 'Last 7 days'], month: [30, 'Last 30 days'], quarter: [90, 'Last 90 days'], year: [365, 'Last 12 months'] };
+const tg = npHeaderToggle({ id: 'span', label: 'Period', options: [{ value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }, { value: 'quarter', label: 'Quarter' }, { value: 'year', label: 'Year' }],
+  value: 'month', store: 'np-met-span', onChange: v => { span = v; draw(); } });
+let span = tg ? tg.value : 'month', by = localStorage.getItem('np-met-by') || 'tech', T = [], sb = null;
+const DAY = 864e5, DAYH = () => NP_HOURS.end - NP_HOURS.start, SLA_R = 2;
+const COLS = 'id,number,subject,status,assignee_name,first_response_by,closed_by,location,req_type,ai_type,work_in,created_at,first_response_at,closed_at,first_closed_at,last_activity_at,reopened,tech_opened,paused,rating';
+const BNAME = { pw: 'Password resets', people: 'Onboarding & offboarding', ws: 'Google Workspace', ad: 'Windows & AD', pcc: 'PCC', apps: 'Other apps', dev: 'Devices & printers',
+  net: 'Network', ph: 'Phones & fax', buy: 'Ordering', it: 'Internal IT', unk: 'Unsorted', done: 'Likely done' };
+const loc = l => { const p = String(l || '').split(' - '); return p.length > 1 ? p[1] : String(l || ''); };
+// Business time, minus Pending stretches (same rule as the ticket clocks)
+const biz = (a, b) => npBizMin(a, b) * 60000;
+const bizNet = (t, a, b) => Math.max(0, biz(a, b) - (t.paused || []).reduce((n, [ps, pe]) => {
+  const lo = Math.max(+new Date(ps), +new Date(a)), hi = Math.min(+new Date(pe || Date.now()), +new Date(b));
+  return hi > lo ? n + biz(lo, hi) : n; }, 0));
+const fc = t => t.first_closed_at || t.closed_at;
+const med = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const pct = (n, d) => d ? Math.round(100 * n / d) : null;
+const dur = ms => { if (ms == null) return '–'; const m = Math.round(ms / 60000);
+  return m < 60 ? m + 'm' : m < DAYH() * 60 ? Math.round(m / 6) / 10 + 'h' : Math.round(m / (DAYH() * 6)) / 10 + ' workdays'; };
+const at = iso => iso ? +new Date(iso) : NaN;
+const inW = (iso, a, b) => { const x = at(iso); return x >= a && x < b; };
+// Open at a moment: opened before it and not yet closed then
+const openAt = b => T.filter(t => at(t.created_at) < b && (t.closed_at ? at(t.closed_at) >= b : t.status !== 'closed'));
+// A tech who logs a ticket already fixed (closed within 5 minutes of opening it) has no resolution time to measure
+const timed = t => !(t.tech_opened && at(fc(t)) - at(t.created_at) < 5 * 60e3);
+const rate = rs => rs.length ? rs.reduce((n, t) => n + t.rating, 0) / rs.length : null;
+
+function stats(a, b) {
+  const opened = T.filter(t => inW(t.created_at, a, b)), mail = opened.filter(t => !t.tech_opened);
+  const rms = mail.filter(t => t.first_response_at).map(t => bizNet(t, t.created_at, t.first_response_at));
+  const closed = T.filter(t => inW(fc(t), a, b)), fms = closed.filter(timed).map(t => bizNet(t, t.created_at, fc(t)));
+  const rated = T.filter(t => t.rating && inW(t.closed_at, a, b)), open = openAt(b);
+  return { opened: opened.length, mail: mail.length, logged: opened.length - mail.length,
+    replyRate: pct(rms.length, mail.length), resp: med(rms), resp2h: pct(rms.filter(x => x <= SLA_R * 3600e3).length, rms.length),
+    closed: closed.length, fix: med(fms), fix5: pct(fms.filter(x => x <= 5 * DAYH() * 3600e3).length, fms.length),
+    rating: rate(rated), rated: rated.length, open: open.length, old: open.filter(t => b - at(t.created_at) > 30 * DAY).length };
+}
+
+// [key, label, format, better (-1 lower, 1 higher, 0 neither), sub line, tip]
+const TILES = [
+  ['resp', 'First response', dur, -1, s => s.resp2h == null ? 'No written replies' : `${s.resp2h}% within ${SLA_R} business hours`, 'Median business time to the first written reply, on tickets people emailed in. Time in Pending does not count.'],
+  ['replyRate', 'Written replies', v => v == null ? '–' : v + '%', 1, s => `of ${s.mail} emailed in`, 'Share of emailed-in tickets that got a written reply. Fixes by phone or in person do not show here.'],
+  ['fix', 'Resolution', dur, -1, s => s.fix5 == null ? 'None closed' : `${s.fix5}% within 5 workdays`, 'Median business time from opened to first closed. Tickets a tech logs already fixed are left out.'],
+  ['rating', 'Reactions', v => v == null ? '–' : v.toFixed(1) + ' / 5', 1, s => `${s.rated} reaction${s.rated === 1 ? '' : 's'}`, 'The customer\'s face after close, 1 to 5.'],
+  ['opened', 'Opened', v => v, 0, s => `${s.mail} emailed · ${s.logged} logged by techs`, 'Logged by techs: a tech opened it, usually from a call or a walk-up.'],
+  ['closed', 'Closed', v => v, 1, () => '', 'Tickets closed for the first time in the period.'],
+  ['open', 'Open', v => v, -1, () => 'Active and Pending', 'Open at the end of the period.'],
+  ['old', 'Open over 30 days', v => v, -1, s => `of ${s.open} open`, 'Still open, and opened more than 30 days before the end of the period.'],
+];
+function tiles() {
+  const [n, label] = SPANS[span], now = Date.now(), cur = stats(now - n * DAY, now), prev = stats(now - 2 * n * DAY, now - n * DAY);
+  const full = 2 * n <= 365 && now - 2 * n * DAY >= +new Date(2026, 0, 1);   // the mirror holds a year of closed tickets, complete from 2026
+  document.getElementById('tiles').innerHTML = TILES.map(([k, l, f, better, sub, tip]) => {
+    const c = cur[k], p = prev[k];
+    let d = '';
+    if (!full) d = '';
+    else if (c != null && p != null && c !== p) {
+      const up = c > p, tone = better ? ((up ? 1 : -1) === better ? 'good' : 'bad') : '';
+      d = `<span class="mt-d ${tone}">${up ? '▲' : '▼'} was ${npEsc(String(f(p)))}</span>`;
+    } else if (p != null) d = `<span class="mt-d">same as before</span>`;
+    return `<div class="v2-card mt-tile"><div class="mt-k">${npEsc(l)}${npInfo(tip)}</div><div class="pl-big">${npEsc(String(f(c)))}</div><div class="sub">${npEsc(sub(cur))}</div>${d}</div>`;
+  }).join('') + `<p class="note mt-span">${npEsc(label)}${full ? `, compared with the ${n} days before` : '. No full year before it to compare yet'}.</p>`;
+}
+
+// One line: open tickets at the end of each week. Hover for the number.
+function trend() {
+  const el = document.getElementById('trend'), weeks = span === 'year' ? 52 : 26, now = Date.now();
+  const pts = Array.from({ length: weeks + 1 }, (_, i) => { const b = now - (weeks - i) * 7 * DAY; return { b, v: openAt(b).length }; });
+  const W = Math.max(320, el.clientWidth - 40), H = 200, L = 40, R = 14, Tp = 12, B = 26;
+  const top = Math.max(10, Math.ceil(Math.max(...pts.map(p => p.v)) * 1.1 / 50) * 50);
+  const x = i => L + i * (W - L - R) / weeks, y = v => Tp + (1 - v / top) * (H - Tp - B);
+  const grid = [0, .5, 1].map(f => `<line x1="${L}" x2="${W - R}" y1="${y(top * f)}" y2="${y(top * f)}" class="mt-grid"/><text x="${L - 8}" y="${y(top * f) + 4}" text-anchor="end" class="mt-ax">${Math.round(top * f)}</text>`).join('');
+  let lastM = -1;
+  const xl = pts.map((p, i) => { const d = new Date(p.b), m = d.getMonth(); if (m === lastM) return ''; lastM = m;
+    return i && i < weeks ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" class="mt-ax">${d.toLocaleDateString('en-US', { month: 'short' })}</text>` : ''; }).join('');
+  const line = pts.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p.v).toFixed(1)).join(' ');
+  const last = pts[weeks];
+  el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Open tickets at the end of each week. Now ${last.v}, ${weeks} weeks ago ${pts[0].v}.">${grid}${xl}
+    <path d="${line}" class="mt-line"/><circle cx="${x(weeks)}" cy="${y(last.v)}" r="4" class="mt-dot"/>
+    <text x="${x(weeks) - 8}" y="${y(last.v) - 10}" text-anchor="end" class="mt-lbl">${last.v} open</text>
+    <g class="mt-hov" hidden><line class="mt-cross" y1="${Tp}" y2="${H - B}"/><circle r="4" class="mt-dot"/></g>
+    <rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" class="mt-hit"/></svg><div class="mt-tip" hidden></div>`;
+  const svg = el.querySelector('svg'), hov = el.querySelector('.mt-hov'), tip = el.querySelector('.mt-tip');
+  const show = ev => { const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(weeks, Math.round((ev.clientX - r.left - L) / ((W - L - R) / weeks)))), p = pts[i];
+    hov.removeAttribute('hidden'); hov.querySelector('line').setAttribute('x1', x(i)); hov.querySelector('line').setAttribute('x2', x(i));
+    hov.querySelector('circle').setAttribute('cx', x(i)); hov.querySelector('circle').setAttribute('cy', y(p.v));
+    tip.hidden = false; tip.innerHTML = `<b>${p.v} open</b><span>${i === weeks ? 'Now' : new Date(p.b).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>`;
+    tip.style.left = Math.min(x(i) + 20, W - 90) + 'px'; tip.style.top = (y(p.v) - 6) + 'px'; };
+  const hit = el.querySelector('.mt-hit');
+  hit.onmousemove = show; hit.onmouseleave = () => { hov.setAttribute('hidden', ''); tip.hidden = true; };
+}
+
+// Every ticket this year is a dot. On first view they fall into their week and stack; the toggle re-sorts them by where they came from or whether they're still open.
+const DROP = {
+  src: ['Where from', [['Emailed in', t => !t.tech_opened], ['Logged by techs', t => !!t.tech_opened]]],
+  open: ['Open or closed', [['Closed', t => t.status !== 'active' && t.status !== 'pending'], ['Still open', t => t.status === 'active' || t.status === 'pending']]] };
+let dropBy = DROP[localStorage.getItem('np-met-drop')] ? localStorage.getItem('np-met-drop') : 'src', dropDots = [], dropL = null, dropRaf = 0, dropSeen = false, dropHov = -1;
+const dropReduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const dropColors = () => document.documentElement.dataset.theme === 'dark' ? ['#338ced', '#e76624'] : ['#257de0', '#f47230'];
+const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const bounce = p => { const n = 7.5625, d = 2.75; if (p < 1 / d) return n * p * p; if (p < 2 / d) return n * (p -= 1.5 / d) * p + .75; if (p < 2.5 / d) return n * (p -= 2.25 / d) * p + .9375; return n * (p -= 2.625 / d) * p + .984375; };
+const inOut = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+function dropLayout(el) {
+  const now = new Date(), y0 = +new Date(now.getFullYear(), 0, 1), weeks = Math.floor((+now - y0) / (7 * DAY)) + 1;
+  const W = Math.max(320, el.clientWidth - 40), PH = 240, B = 24, H = PH + B + 8;
+  const rows = T.filter(t => at(t.created_at) >= y0).sort((a, b) => at(a.created_at) - at(b.created_at));
+  const cnt = Array(weeks).fill(0); rows.forEach(t => cnt[Math.min(weeks - 1, Math.floor((at(t.created_at) - y0) / (7 * DAY)))]++);
+  // Mini-columns per week: pick the count that gives the biggest dots
+  const colW = W / weeks, max = Math.max(1, ...cnt), fit = k => Math.min(9, PH / Math.ceil(max / k), colW / (k + 0.7));
+  const sub = [1, 2, 3, 4].reduce((a, k) => fit(k) > fit(a) ? k : a, 1), pitch = fit(sub);
+  const vp = pitch, hp = pitch, r = Math.max(1, pitch * 0.29);
+  return { y0, weeks, W, H, PH, colW, sub, vp, hp, r, rows, cnt };
+}
+function dropTargets() {
+  const L = dropL, cats = DROP[dropBy][1], cols = dropColors(), fill = Array(L.weeks).fill(0), byId = new Map(dropDots.map(d => [d.t.id, d]));
+  const sorted = [];
+  cats.forEach(([, f], ci) => L.rows.forEach(t => { if (f(t)) sorted.push([t, ci]); }));
+  const out = [];
+  sorted.forEach(([t, ci]) => {
+    const w = Math.min(L.weeks - 1, Math.floor((at(t.created_at) - L.y0) / (7 * DAY))), k = fill[w]++;
+    const col = k % L.sub, row = Math.floor(k / L.sub);
+    const x = w * L.colW + L.colW / 2 + (col - (L.sub - 1) / 2) * L.hp, y = 8 + L.PH - L.vp / 2 - row * L.vp;
+    const d = byId.get(t.id) || { t, x, y: -10 - Math.random() * L.PH * 0.7, rgb: hexRgb(cols[ci]) };
+    Object.assign(d, { w, k: row, ci, tx: x, ty: y, trgb: hexRgb(cols[ci]), fx: d.x, fy: d.y, frgb: d.rgb });
+    out.push(d);
+  });
+  dropDots = out;
+}
+function dropPaint(el, cv) {
+  const L = dropL, ctx = cv.getContext('2d'), cs = getComputedStyle(document.documentElement);
+  ctx.clearRect(0, 0, L.W, L.H);
+  if (dropHov >= 0) { ctx.fillStyle = cs.getPropertyValue('--border').trim() || '#e2e8f0'; ctx.globalAlpha = .6; ctx.fillRect(dropHov * L.colW, 0, L.colW, 8 + L.PH); ctx.globalAlpha = 1; }
+  ctx.fillStyle = cs.getPropertyValue('--text-tertiary').trim() || '#94a3b8'; ctx.font = '11px ' + getComputedStyle(el).fontFamily; ctx.textAlign = 'center';
+  const yr = new Date(L.y0).getFullYear(), wk = m => (+new Date(yr, m, 1) - L.y0) / (7 * DAY);
+  for (let m = 0; m < 12 && wk(m) < L.weeks; m++) {
+    const a = wk(m), b = Math.min(L.weeks, wk(m + 1)), x = (a + b) / 2 * L.colW;
+    if (b - a > 1.5) ctx.fillText(new Date(yr, m, 1).toLocaleDateString('en-US', { month: 'short' }).toUpperCase(), x, L.H - 6);
+  }
+  dropDots.forEach(d => { ctx.fillStyle = `rgb(${d.rgb.map(Math.round).join(',')})`; ctx.globalAlpha = dropHov < 0 || d.w === dropHov ? 1 : .35;
+    ctx.beginPath(); ctx.arc(d.x, d.y, L.r, 0, 7); ctx.fill(); });
+  ctx.globalAlpha = 1;
+}
+function dropAnim(el, cv, kind) {
+  cancelAnimationFrame(dropRaf);
+  if (dropReduce || kind === 'snap') { dropDots.forEach(d => { d.x = d.tx; d.y = d.ty; d.rgb = d.trgb; }); dropPaint(el, cv); return; }
+  const t0 = performance.now(), L = dropL;
+  dropDots.forEach(d => { d.delay = kind === 'fall' ? 350 + d.w * (700 / L.weeks) + d.k * 14 + Math.random() * 90 : Math.random() * 120; d.dur = kind === 'fall' ? 650 : 520; });
+  const end = Math.max(...dropDots.map(d => d.delay + d.dur));
+  const step = now => {
+    const e = now - t0;
+    dropDots.forEach(d => { const p = Math.max(0, Math.min(1, (e - d.delay) / d.dur)), q = kind === 'fall' ? bounce(p) : inOut(p);
+      d.x = d.fx + (d.tx - d.fx) * q; d.y = d.fy + (d.ty - d.fy) * q; d.rgb = d.frgb.map((v, i) => v + (d.trgb[i] - v) * Math.min(1, p * 1.5)); });
+    dropPaint(el, cv);
+    if (e < end) dropRaf = requestAnimationFrame(step);
+  };
+  dropRaf = requestAnimationFrame(step);
+}
+function drop(kind) {
+  const el = document.getElementById('drop'), bar = document.getElementById('dropbar'), leg = document.getElementById('dropleg');
+  bar.innerHTML = `<div class="np-seg" role="group" aria-label="Color dots by">${Object.entries(DROP).map(([k, [l]]) => `<button type="button" data-dr="${k}" class="${k === dropBy ? 'on' : ''}" aria-pressed="${k === dropBy}">${l}</button>`).join('')}</div>`;
+  bar.querySelectorAll('[data-dr]').forEach(b => b.onclick = () => { if (b.dataset.dr === dropBy) return; dropBy = b.dataset.dr; localStorage.setItem('np-met-drop', dropBy); drop('sort'); });
+  if (!el.querySelector('canvas')) {
+    el.innerHTML = '<canvas role="img"></canvas><div class="mt-tip" hidden></div>';
+    const cv = el.querySelector('canvas'), tip = el.querySelector('.mt-tip');
+    cv.onmousemove = ev => { const r = cv.getBoundingClientRect(), w = Math.floor((ev.clientX - r.left) / dropL.colW);
+      if (w < 0 || w >= dropL.weeks) return;
+      if (w !== dropHov) { dropHov = w; if (!dropRaf || true) dropPaint(el, cv); }
+      const ds = dropDots.filter(d => d.w === w), cats = DROP[dropBy][1], a = new Date(dropL.y0 + w * 7 * DAY);
+      tip.hidden = false; tip.innerHTML = `<b>${ds.length} ticket${ds.length === 1 ? '' : 's'}</b><span>Week of ${a.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span><span>${cats.map(([l], ci) => `${ds.filter(d => d.ci === ci).length} ${l.toLowerCase()}`).join(' · ')}</span>`;
+      const x = w * dropL.colW + 20 + dropL.colW / 2; tip.style.left = Math.min(x + 12, dropL.W - 150) + 'px'; tip.style.top = Math.max(60, 8 + dropL.PH - (dropL.cnt[w] / dropL.sub) * dropL.vp) + 'px'; };
+    cv.onmouseleave = () => { dropHov = -1; tip.hidden = true; dropPaint(el, cv); };
+  }
+  const cv = el.querySelector('canvas'), dpr = devicePixelRatio || 1;
+  dropL = dropLayout(el);
+  cv.width = dropL.W * dpr; cv.height = dropL.H * dpr; cv.style.width = dropL.W + 'px'; cv.style.height = dropL.H + 'px';
+  cv.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+  dropTargets();
+  const cats = DROP[dropBy][1], cols = dropColors(), n = dropDots.length;
+  cv.setAttribute('aria-label', `${n} tickets so far this year, one dot each, stacked by week. ` + cats.map(([l], ci) => `${l}: ${dropDots.filter(d => d.ci === ci).length}`).join('. ') + '.');
+  leg.innerHTML = cats.map(([l], ci) => `<span><i style="background:${cols[ci]}"></i>${l} <b>${dropDots.filter(d => d.ci === ci).length.toLocaleString()}</b></span>`).join('');
+  document.getElementById('s-drop').innerHTML = npSection(`Every ticket in ${new Date(dropL.y0).getFullYear()} (${n.toLocaleString()})`);
+  if (kind === 'sort') return dropAnim(el, cv, 'sort');
+  if (dropSeen) return dropAnim(el, cv, 'snap');
+  dropPaint(el, cv);
+  if (dropReduce || !('IntersectionObserver' in window)) { dropSeen = true; return dropAnim(el, cv, 'snap'); }
+  const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); dropSeen = true; dropAnim(el, cv, 'fall'); } }, { threshold: .35 });
+  io.observe(el);
+}
+
+// Calendar quarters since the mirror is complete (2026). This is the table to hold up at the end of a quarter.
+// Finished quarters are frozen in the store the first time they show, so they keep their numbers after old tickets leave the mirror.
+let frozen = null;
+function quarters() {
+  const rows = [], now = Date.now(), add = {};
+  for (let d = new Date(2026, 0, 1); +d < now; d = new Date(d.getFullYear(), d.getMonth() + 3, 1)) {
+    const a = +d, e = new Date(d.getFullYear(), d.getMonth() + 3, 1), b = Math.min(+e, now), key = `${d.getFullYear()} Q${d.getMonth() / 3 + 1}`, done = +e <= now;
+    const s = done && frozen && frozen[key] || stats(a, b);
+    if (done && frozen && !frozen[key]) add[key] = { ...s, saved: new Date().toISOString() };
+    rows.push({ q: key + (done ? '' : ' (so far)'), ...s });
+  }
+  if (Object.keys(add).length && NP_HOSTED) { frozen = { ...frozen, ...add }; npStorePut('helpdesk-quarters', frozen); }
+  const P = v => v == null ? '–' : v + '%';
+  npTable(document.getElementById('quarters'), rows.reverse(), [
+    { key: 'q', label: 'Quarter' }, { key: 'opened', label: 'Opened' }, { key: 'mail', label: 'Emailed in' }, { key: 'logged', label: 'Logged by techs' },
+    { key: 'replyRate', label: 'Written replies', render: r => P(r.replyRate) }, { key: 'resp', label: 'First response', render: r => dur(r.resp) },
+    { key: 'resp2h', label: `Within ${SLA_R}h`, render: r => P(r.resp2h) }, { key: 'fix', label: 'Resolution', render: r => dur(r.fix) },
+    { key: 'fix5', label: 'Within 5 days', render: r => P(r.fix5) }, { key: 'closed', label: 'Closed' }, { key: 'open', label: 'Open at end' },
+    { key: 'rating', label: 'Reactions', render: r => r.rating == null ? '–' : r.rating.toFixed(1) + ' (' + r.rated + ')' }], { search: false });
+}
+
+// One breakdown at a time: by tech, type or facility, for the chosen period.
+// By tech, credit goes by job: Response to whoever replied first, Resolution and Reaction to whoever closed it,
+// Open now to whoever has it. A table touch counts for the toucher even when a teammate finishes it.
+const closer = t => t.closed_by || t.assignee_name || 'Unassigned';
+const BY = { tech: ['Tech', t => t.assignee_name || 'Unassigned'], type: ['Type', t => BNAME[t.work_in] || t.req_type || t.ai_type || 'Unsorted'], fac: ['Facility', t => loc(t.location) || 'No facility'] };
+function breakdown() {
+  const bar = document.getElementById('bybar');
+  bar.innerHTML = `<div class="np-seg" role="group" aria-label="Break down by">${Object.entries(BY).map(([k, [l]]) => `<button type="button" data-by="${k}" class="${k === by ? 'on' : ''}" aria-pressed="${k === by}">${l}</button>`).join('')}</div>`;
+  bar.querySelectorAll('[data-by]').forEach(b => b.onclick = () => { by = b.dataset.by; localStorage.setItem('np-met-by', by); breakdown(); });
+  const [label, key] = BY[by], n = SPANS[span][0], now = Date.now(), a = now - n * DAY, g = new Map();
+  const row = k => g.get(k) || (g.set(k, { name: k, opened: 0, closed: 0, open: 0, fms: [], rs: [], reopened: 0, first: 0, rms: [], handed: 0 }), g.get(k));
+  const tech = by === 'tech', done = tech ? closer : key;
+  T.forEach(t => { const k = key(t);
+    if (inW(t.created_at, a, now)) row(k).opened++;
+    if (inW(fc(t), a, now)) { const r = row(done(t)); r.closed++; if (timed(t)) r.fms.push(bizNet(t, t.created_at, fc(t))); if (t.reopened) r.reopened++; }
+    if (t.rating && inW(t.closed_at, a, now)) row(done(t)).rs.push(t);
+    if (tech && t.first_response_by && inW(t.first_response_at, a, now)) { const r = row(t.first_response_by); r.first++; if (!t.tech_opened) r.rms.push(bizNet(t, t.created_at, t.first_response_at)); }
+    if (tech && t.first_response_by && inW(fc(t), a, now) && closer(t) !== t.first_response_by) row(t.first_response_by).handed++;   // touched first, a teammate closed it
+    if (t.status === 'active' || t.status === 'pending') row(k).open++; });
+  const rows = [...g.values()].filter(r => r.opened || r.closed || r.open || r.first).map(r => ({ ...r, fix: med(r.fms), resp: med(r.rms), rating: rate(r.rs) })).sort((x, y) => y.open - x.open || y.closed - x.closed);
+  npTable(document.getElementById('by'), rows, [
+    { key: 'name', label }, { key: 'open', label: 'Open now' }, { key: 'opened', label: 'Opened' },
+    ...(tech ? [{ key: 'first', label: 'First replies' }, { key: 'resp', label: 'Response', render: r => dur(r.resp) }, { key: 'handed', label: 'Handed off', render: r => r.handed ? `<span${npTipAttr('Replied first, a teammate closed it. A few is teamwork.')}>${r.handed}</span>` : '–' }] : []),
+    { key: 'closed', label: 'Closed' },
+    { key: 'fix', label: 'Resolution', render: r => dur(r.fix) }, { key: 'reopened', label: 'Reopened' },
+    { key: 'rating', label: 'Reactions', render: r => r.rating == null ? '–' : r.rating.toFixed(1) + ' (' + r.rs.length + ')' }], { search: false });
+}
+
+// Oldest open tickets: the cleanup list
+function oldest() {
+  const now = Date.now(), rows = T.filter(t => t.status === 'active' || t.status === 'pending').sort((x, y) => at(x.created_at) - at(y.created_at)).slice(0, 15)
+    .map(t => ({ ...t, age: Math.floor((now - at(t.created_at)) / DAY), quiet: Math.floor((now - at(t.last_activity_at || t.created_at)) / DAY) }));
+  npTable(document.getElementById('old'), rows, [
+    { key: 'number', label: '#', render: t => `<a href="/helpdesk/?n=${t.number}">${t.number}</a>` }, { key: 'subject', label: 'Subject' },
+    { key: 'fac', label: 'Facility', render: t => npEsc(loc(t.location) || '–') }, { key: 'assignee_name', label: 'Tech', render: t => npEsc(t.assignee_name || 'Unassigned') },
+    { key: 'age', label: 'Age', render: t => t.age + 'd' }, { key: 'quiet', label: 'Quiet for', render: t => t.quiet + 'd' }], { search: false });
+}
+
+function draw() {
+  if (!T.length) return;
+  document.getElementById('s-trend').innerHTML = npSection('Open tickets');
+  document.getElementById('s-q').innerHTML = npSection('By quarter');
+  document.getElementById('s-by').innerHTML = npSection(SPANS[span][1]);
+  const o = T.filter(t => t.status === 'active' || t.status === 'pending').length;
+  document.getElementById('s-old').innerHTML = npSection(`Oldest open (${o})`);
+  tiles(); drop(); trend(); quarters(); breakdown(); oldest(); highScores();
+  document.getElementById('foot').innerHTML = `Business hours only (${npEsc(npHoursText())}, set in <a href="/settings/">Settings</a>). Time in Pending does not count. Automated alerts left the helpdesk on 12/15 and 12/18, so they are not counted. Northpoint keeps closed tickets for a year; finished quarters are saved when they end.`;
+}
+// High scores: the top 3 streaks this month, and everyone's personal best. Nobody gets a last place.
+async function highScores() {
+  const { techs, cfg } = await npFireLoad(), all = Object.values(techs).filter(s => s.best > 0);
+  if (!all.length) return;
+  document.getElementById('s-hs').innerHTML = npSection('High scores');
+  const top = all.filter(s => s.monthBest > 0).sort((a, b) => b.monthBest - a.monthBest || b.monthFires - a.monthFires).slice(0, 3);
+  const row = (s, i, n, sub) => `<div class="hs-row"><span class="hs-rank">${i + 1}</span><b>${npEsc(s.name)}</b>${s.lit ? npFireBadge(s, cfg, { short: true }) : ''}<span class="hs-n">${n}</span><small>${sub}</small></div>`;
+  document.getElementById('hs').innerHTML = `<div class="hs-grid">
+    <div class="hs-card"><h3>This month's best streaks</h3>${top.length ? top.map((s, i) => row(s, i, s.monthBest, s.monthFires ? `${s.monthFires} fire${s.monthFires > 1 ? 's' : ''}` : 'in a row')).join('') : '<p class="note">No streaks yet this month.</p>'}</div>
+    <div class="hs-card"><h3>Personal bests</h3>${all.sort((a, b) => a.name.localeCompare(b.name)).map(s => `<div class="hs-row"><b>${npEsc(s.name)}</b><span class="hs-n">${s.best}</span><small>${s.bestAt ? new Date(s.bestAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}</small></div>`).join('')}</div></div>
+    <p class="note">${npRulesLine(cfg)}</p>`;
+}
+// Harness and the live load both come through here
+let FOUND = {};   // Found by IT tickets run on a 15-workday clock and live on their own page, not here
+window.mtShow = rows => { T = rows.filter(t => t.status !== 'spam' && t.created_at && !FOUND[t.id]); draw(); };
+async function load() {
+  const out = [];
+  for (let p = 0; p < 20; p++) {
+    const { data, error } = await sb.from('tickets').select(COLS).order('id').range(p * 1000, p * 1000 + 999);
+    if (error) throw error; out.push(...data); if (data.length < 1000) break;
+  }
+  if (!frozen) frozen = await npStoreGet('helpdesk-quarters');
+  FOUND = await npFoundLoad();
+  mtShow(out);
+}
+let rw; addEventListener('resize', () => { clearTimeout(rw); rw = setTimeout(() => { if (T.length) { trend(); drop(); } }, 150); });
+new MutationObserver(() => T.length && drop()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+(async () => {
+  await npHoursLoad();
+  if (!NP_HOSTED) { if (!T.length) document.getElementById('tiles').innerHTML = '<p class="note">Metrics show on the hosted site (northpoint.nacsi.co).</p>'; return; }
+  sb = await npSb();
+  try { await load(); } catch (e) { document.getElementById('tiles').innerHTML = `<p class="note">Could not load tickets: ${npEsc(e.message || String(e))}</p>`; }
+  setInterval(load, 5 * 60e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+})();
+
+</script>
+</body>
+</html>

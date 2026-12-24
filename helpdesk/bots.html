@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bots · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="bt-bar animate-2"><div class="bt-sum" id="sum"></div><input class="pol-in bt-q" id="q" type="search" placeholder="Filter sender or subject" aria-label="Filter"></div>
+      <div class="bt-list" id="list"><p class="note">Loading…</p></div>
+      <p class="note bt-foot">Closing here closes it in FreeScout. No email goes out. A sender that's always a bot? Add it to workflow 1 in FreeScout so it lands here on its own. Security alerts are on <a href="/ops/security/">Security</a>.</p>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('helpdesk');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Bots', desc: 'x', eyebrow: 'IT' });
+document.querySelector('#np-ph-text p').innerHTML = 'Automated email, lists and alerts, off the helpdesk board and off the clock. From IT Alerts in FreeScout.';
+npCrumbs([{ label: 'Tickets', href: '/helpdesk/' }, { label: 'Bots' }]);
+const FS_LINK = id => `http://freescout.nahc.com/conversation/${id}`;
+let sb, rows = [], open = new Set(), gone = new Set();
+const ago = iso => { const m = (Date.now() - new Date(iso)) / 60000; return m < 60 ? Math.max(1, Math.round(m)) + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd'; };
+function groups() {
+  const q = document.getElementById('q').value.trim().toLowerCase(), g = new Map();
+  rows.filter(r => !gone.has(r.id) && (!q || [r.from_email, r.from_name, r.subject].join(' ').toLowerCase().includes(q)))
+    .forEach(r => { const k = r.from_email || '(no sender)'; if (!g.has(k)) g.set(k, []); g.get(k).push(r); });
+  return [...g].map(([k, l]) => [k, l.sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at))]).sort((a, b) => b[1].length - a[1].length || new Date(b[1][0].updated_at) - new Date(a[1][0].updated_at));
+}
+function draw() {
+  const G = groups(), n = G.reduce((a, [, l]) => a + l.length, 0);
+  document.getElementById('sum').innerHTML = n ? `<b>${n}</b> waiting from <b>${G.length}</b> sender${G.length === 1 ? '' : 's'}` : '';
+  document.getElementById('list').innerHTML = G.length ? G.map(([k, l]) => {
+    const show = open.has(k) ? l : l.slice(0, 3), name = l[0].from_name && l[0].from_name.toLowerCase() !== k ? l[0].from_name : '';
+    return `<section class="v2-card bt-g">
+      <div class="bt-gh"><span class="bt-n">${l.length}</span><div class="bt-who"><b>${npEsc(name || k)}</b>${name ? `<span>${npEsc(k)}</span>` : ''}</div><span class="bt-when">latest ${ago(l[0].updated_at)} ago</span>
+        <button type="button" class="pol-btn" data-all="${npEsc(k)}"${npTipAttr('Closes every one from this sender in FreeScout. No email goes out.')}>Close ${l.length === 1 ? 'it' : 'all ' + l.length}</button></div>
+      <ul class="bt-items">${show.map(r => `<li><span class="bt-no">#${r.number}</span><span class="bt-sub"><b>${npEsc(r.subject || '(no subject)')}</b>${r.preview ? `<small>${npEsc(r.preview)}</small>` : ''}</span><span class="bt-age">${ago(r.updated_at)}</span>
+        <span class="bt-acts"><button type="button" class="tk-tool" data-close="${r.id}">Close</button><button type="button" class="tk-tool" data-back="${r.id}"${npTipAttr('A person after all? Moves it back to the helpdesk board, where its clock runs.')}>To helpdesk</button><a class="tk-tool" href="${FS_LINK(r.id)}" target="_blank" rel="noopener">FreeScout ↗</a></span></li>`).join('')}</ul>
+      ${l.length > 3 ? `<button type="button" class="bt-more" data-more="${npEsc(k)}">${open.has(k) ? 'Show fewer' : `Show all ${l.length}`}</button>` : ''}
+    </section>`; }).join('') : `<div class="v2-card bt-empty"><b>Nothing waiting.</b><span>Bots and lists land here from IT Alerts in FreeScout.</span></div>`;
+  const L = document.getElementById('list');
+  L.querySelectorAll('[data-more]').forEach(b => b.onclick = () => { const k = b.dataset.more; open.has(k) ? open.delete(k) : open.add(k); draw(); });
+  L.querySelectorAll('[data-close]').forEach(b => b.onclick = () => act([+b.dataset.close], 'closed'));
+  L.querySelectorAll('[data-back]').forEach(b => b.onclick = async () => {
+    const r = await npAsk({ title: 'Back to the helpdesk?', text: 'It goes on the Tickets board and its clock starts counting.', buttons: [['', 'Cancel'], ['go', 'Move it back', 1]] });
+    if (r.pick === 'go') act([+b.dataset.back], 'helpdesk');
+  });
+  L.querySelectorAll('[data-all]').forEach(b => b.onclick = async () => {
+    const l = (groups().find(([k]) => k === b.dataset.all) || [, []])[1];
+    if (l.length > 1) { const r = await npAsk({ title: `Close all ${l.length} from ${b.dataset.all}?`, text: 'They close in FreeScout. No email goes out.', buttons: [['', 'Cancel'], ['go', `Close ${l.length}`, 1]] }); if (r.pick !== 'go') return; }
+    act(l.map(x => x.id), 'closed');
+  });
+}
+async function act(ids, value) {
+  ids.forEach(id => gone.add(id)); draw();
+  const { error } = await sb.from('ticket_actions').insert(ids.map(id => ({ ticket_id: id, kind: 'status', value, data: { bots: true } })));
+  if (error) { ids.forEach(id => gone.delete(id)); draw(); npAsk({ title: 'Not sent', text: error.message, buttons: [['', 'OK', 1]] }); }
+}
+async function load() {
+  const { data, error } = await sb.from('bot_tickets').select('*').order('updated_at', { ascending: false }).limit(2000);
+  if (error) { document.getElementById('list').innerHTML = `<p class="note">${npEsc(error.message)}</p>`; return; }
+  rows = data.filter(r => !npIsSec(r)); gone = new Set([...gone].filter(id => rows.some(r => r.id === id))); draw();
+}
+document.getElementById('q').oninput = draw;
+(async () => {
+  if (!NP_HOSTED) { document.getElementById('list').innerHTML = '<p class="note">Bots live on the hosted site (northpoint.nacsi.co).</p>'; return; }
+  sb = await npSb(); await load();
+  let t; sb.channel('bots').on('postgres_changes', { event: '*', schema: 'public', table: 'bot_tickets' }, () => { clearTimeout(t); t = setTimeout(load, 800); }).subscribe();
+})();
+
+</script>
+</body>
+</html>

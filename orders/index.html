@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orders · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="od-bar animate-2"><div class="od-queue" id="queue"></div><button type="button" class="pol-btn primary" id="new">New order</button></div>
+      <div id="s-live"></div><div class="od-grid" id="live"></div>
+      <div id="s-done"></div><div class="od-grid" id="done"></div>
+      <div class="od-sheet" id="sheet" hidden><div class="od-box" id="box" role="dialog" aria-modal="true" aria-labelledby="od-title"></div></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('orders');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Orders', desc: 'Equipment from request to delivered.', eyebrow: 'IT' });
+const P = new URLSearchParams(location.search);
+let sb = null, orders = [], facs = [], dir = [], edit = null, sending = null;
+const fac = id => facs.find(f => String(f.id) === String(id));
+const facName = id => { const f = fac(id); return f ? f.name : ''; };
+const days = iso => Math.max(0, Math.floor((Date.now() - new Date(iso)) / 864e5));
+const nameOf = e => { const x = String(e || '').toLowerCase(), p = dir.find(d => d.e === x); return p && p.n ? p.n : x.split('@')[0]; };
+const when = iso => iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const RANK = Object.fromEntries(NP_ORDER_STAGES.map(([k], i) => [k, i]));
+const SHIP = ['Service center', "Tech's house", 'Facility'], CARRIERS = ['UPS', 'FedEx', 'USPS', 'Other'];
+// Where to place the order. No public API at PC Connection, so: open the site, copy the quote number.
+const VENDOR_SITE = { 'pc connection': 'https://www.connection.com/ipa/login/login', connection: 'https://www.connection.com/ipa/login/login', cdw: 'https://www.cdw.com/', amazon: 'https://www.amazon.com/gp/your-account/order-history', dell: 'https://www.dell.com/' };
+const locked = o => !!o.id && RANK[o.stage] >= RANK.ordered && o.stage !== 'cancelled';
+const vendorSite = v => VENDOR_SITE[String(v || '').trim().toLowerCase()] || '';
+const copyBtn = (v, label) => v ? `<button type="button" class="od-copy" data-copy="${npEsc(v)}"${npTipAttr('Copy')}>${npEsc(label || v)} <span aria-hidden="true">⧉</span></button>` : '';
+const initials = n => String(n || '').trim().split(/\s+/).filter(Boolean).map(w => w[0].toUpperCase()).join('').slice(0, 3);
+// Equipment form number: ERF-20260330AT-42A = type, date, tech initials, facility, A/B/C for that day
+async function makeFormNo(type) {
+  const d = new Date(), ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const pre = `${type}-${ymd}${initials(NP_CONFIG.user.fullName) || 'XX'}-${edit.facility}`;
+  const { data } = await sb.from('orders').select('form_no').like('form_no', pre + '%');
+  const used = new Set((data || []).map(r => r.form_no));
+  for (let i = 0; i < 26; i++) { const f = pre + String.fromCharCode(65 + i); if (!used.has(f)) return f; }
+  throw new Error('26 forms today already');
+}
+// Delivered, from a ticket: one reply back to whoever asked (what came, who set it up), and the ticket closes. Like offboarding.
+const rcTix = new Map();
+function receiptText(o) {
+  const t = rcTix.get(o.ticket_id), first = String((t && t.customer_name) || '').trim().split(/\s+/)[0] || 'there';
+  const forWho = o.for_name && (!t || String(t.customer_email || '').toLowerCase() !== String(o.for_email || '').toLowerCase()) ? ` for ${o.for_name}` : '';
+  return `Hi ${first},\n\n${npOrderWhat(o) || 'Your order'}${forWho} was delivered ${new Date(o.stage_at || Date.now()).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}${o.holder ? `, set up by ${nameOf(o.holder)}` : ''}.\n\nReply here if you have any questions.\n\nThank you,`;
+}
+function receiptBox(o) {
+  if (!o.ticket_id) return '';
+  if (!rcTix.has(o.ticket_id)) { rcTix.set(o.ticket_id, null); sb.from('tickets').select('id,number,customer_name,customer_email,status').eq('id', o.ticket_id).maybeSingle().then(({ data }) => { rcTix.set(o.ticket_id, data); if (edit && edit.id === o.id) drawSheet(); }); }
+  const t = rcTix.get(o.ticket_id);
+  if (o.receipt_sent_at) return `<p class="od-now-p">Receipt sent ${npEsc(when(o.receipt_sent_at))}${t ? ` on <a href="/helpdesk/?open=${t.id}">#${t.number}</a>` : ''}.</p>`;
+  return `<div class="od-rc"><p class="od-now-p">Let ${npEsc(t ? t.customer_name || t.customer_email : 'them')} know${t ? ` on <a href="/helpdesk/?open=${t.id}">#${t.number}</a>` : ''}. Edit anything first.</p>
+    <textarea class="pol-in" id="od-rc" rows="6">${npEsc(receiptText(o))}</textarea>
+    <div class="od-now-row"><label class="ob-close"><input type="checkbox" id="od-rc-cl" checked> Close the ticket</label><button type="button" class="pol-btn primary" id="od-rc-go">Send receipt</button></div></div>`;
+}
+async function sendReceipt(say) {
+  const o = edit, text = (box.querySelector('#od-rc')?.value || '').trim(); if (!o || !o.ticket_id || !text) return;
+  const b = box.querySelector('#od-rc-go'); b.disabled = true; say('Sending…');
+  const rows = [{ ticket_id: o.ticket_id, kind: 'reply', body: text }];
+  if (box.querySelector('#od-rc-cl').checked) rows.push({ ticket_id: o.ticket_id, kind: 'status', value: 'closed' });
+  for (const row of rows) { const { error } = await sb.from('ticket_actions').insert(row); if (error) { b.disabled = false; return say("Couldn't send: " + error.message, 1); } }
+  const { data } = await sb.from('orders').update({ receipt_sent_at: new Date().toISOString() }).eq('id', o.id).select().single();
+  if (data) { const i = orders.findIndex(x => x.id === data.id); if (i >= 0) orders[i] = data; edit = JSON.parse(JSON.stringify(data)); }
+  draw(); drawSheet(); say('Receipt sent.');
+}
+// The step the order is on: what to do now, and only that
+function nowCard(o) {
+  if (!o.id || o.stage === 'cancelled') return '';
+  const site = vendorSite(o.vendor), trk = o.tracking ? npTrackUrl(o.carrier, o.tracking) : '', who = o.for_name || o.for_email || 'them';
+  const card = (title, body, act) => `<div class="od-now"><div class="od-now-t">${title}</div>${body}${act ? `<div class="od-now-act">${act}</div>` : ''}</div>`;
+  const go = (s, label) => `<button type="button" class="pol-btn primary" data-go="${s}">${label}</button>`;
+  switch (o.stage) {
+    case 'requested': return '';   // the form below is the work
+    case 'approval': return card(`Waiting on ${npEsc(o.approver_name || o.approver_email || 'the approver')}`,
+      `<p class="od-now-p">${o.approval_sent_at ? 'Sent ' + npEsc(when(o.approval_sent_at)) + '.' : 'Not sent yet.'} They approve from the email or from My tickets.</p>`,
+      `<button type="button" class="pol-btn" data-send>${sending ? 'Sending…' : 'Send again'}</button>`);
+    case 'approved': return card(`Place the order${o.vendor ? ' with ' + npEsc(o.vendor) : ''}`,
+      `<p class="od-now-p">Approved by ${npEsc(nameOf(o.decided_by))}, ${npEsc(when(o.decided_at))}.${o.decision_note ? ` “${npEsc(o.decision_note)}”` : ''}</p>
+       <div class="od-now-row">${site ? `<a class="pol-btn" href="${site}" target="_blank" rel="noopener">Open ${npEsc(o.vendor)} ↗</a>` : ''}${copyBtn(o.quote_no, 'Quote ' + (o.quote_no || ''))}${copyBtn(o.form_no)}</div>
+       <label class="od-now-in"><span>Order #</span><input class="pol-in" data-f="order_no" value="${npEsc(o.order_no || '')}" placeholder="From the confirmation"></label>`,
+      go('ordered', 'Mark ordered'));
+    case 'ordered': return card('Waiting on it to ship',
+      `<p class="od-now-p">Ordered${o.order_no ? ', order ' + npEsc(o.order_no) : ''}${o.vendor ? ' with ' + npEsc(o.vendor) : ''}. Ships to ${npEsc(o.ship_to || 'the service center')}.</p>
+       <div class="od-2"><label class="od-now-in"><span>Carrier</span><select class="pol-in" data-f="carrier">${opt(CARRIERS, o.carrier)}</select></label>
+       <label class="od-now-in"><span>Tracking</span><input class="pol-in" data-f="tracking" value="${npEsc(o.tracking || '')}"></label></div>`,
+      go('shipped', 'Mark shipped'));
+    case 'shipped': return card('On the way',
+      `<p class="od-now-p">${npEsc(o.carrier || '')} ${o.tracking ? npEsc(o.tracking) : 'no tracking number yet'} · to ${npEsc(o.ship_to || 'the service center')}</p>
+       <div class="od-now-row">${trk ? `<a class="pol-btn" href="${npEsc(trk)}" target="_blank" rel="noopener">Track ${npEsc(o.carrier || 'package')} ↗</a>` : ''}${copyBtn(o.tracking, 'Copy tracking')}</div>`,
+      go('received', 'Mark received'));
+    case 'received': return card(`Set it up for ${npEsc(who)}`,
+      `<label class="od-now-in"><span>Tech (who has it now)</span><input class="pol-in" type="email" data-f="holder" list="od-people" value="${npEsc(o.holder || '')}"></label>`,
+      go('setup', 'Mark set up'));
+    case 'setup': return card(`Hand it to ${npEsc(who)}`, `<p class="od-now-p">Set up by ${npEsc(nameOf(o.holder))}.</p>`, go('delivered', 'Mark delivered'));
+    case 'delivered': return card('Delivered', `<p class="od-now-p">${npEsc(when(o.stage_at))}.</p>` + receiptBox(o), '');
+  }
+  return '';
+}
+
+function label(o) {
+  const d = days(o.stage_at), total = npOrderTotal(o);
+  const flag = o.decision === 'declined' ? `<span class="od-flag bad">Declined</span>`
+    : o.stage === 'approval' ? `<span class="od-flag">${npEsc(o.approver_name || nameOf(o.approver_email))} to approve</span>`
+    : o.decided_by && RANK[o.stage] >= RANK.approved ? `<span class="od-flag ok">Approved</span>` : '';
+  return `<button type="button" class="od-label st-${o.stage}" data-id="${o.id}">
+    <span class="od-top"><span class="od-mark" aria-hidden="true">${npSvg('orders')}</span><span class="od-no">Order ${o.id}</span><span class="od-st">${npEsc(NP_ORDER_LONG[o.stage])}<em>${d ? d + 'd' : 'today'}</em></span></span>
+    <span class="od-what">${npEsc(npOrderWhat(o))}</span>
+    <span class="od-meta">${[o.for_name || o.for_email, facName(o.facility)].filter(Boolean).map(npEsc).join(' · ') || '&nbsp;'}</span>
+    ${npOrderStrip(o.stage, { labels: false })}
+    <span class="od-foot">${flag}${o.holder ? `<span>Tech: ${npEsc(nameOf(o.holder))}</span>` : ''}${total ? `<span class="od-cost">${npMoney(total)}</span>` : ''}</span>
+  </button>`;
+}
+function draw() {
+  const live = orders.filter(o => o.stage !== 'delivered' && o.stage !== 'cancelled').sort((a, b) => RANK[a.stage] - RANK[b.stage] || new Date(a.stage_at) - new Date(b.stage_at));
+  const done = orders.filter(o => o.stage === 'delivered' && days(o.stage_at) <= 30).sort((a, b) => new Date(b.stage_at) - new Date(a.stage_at));
+  const by = {}; live.forEach(o => by[o.stage] = (by[o.stage] || 0) + 1);
+  document.getElementById('queue').innerHTML = `<b>${live.length}</b> in progress` + NP_ORDER_STAGES.filter(([k]) => by[k]).map(([k]) => `<span>${by[k]} ${npEsc(NP_ORDER_LONG[k].toLowerCase())}</span>`).join('');
+  document.getElementById('s-live').innerHTML = npSection('In progress');
+  document.getElementById('live').innerHTML = live.map(label).join('') || '<p class="note">Nothing on order. Start one here, or from a ticket with Make an order.</p>';
+  document.getElementById('s-done').innerHTML = done.length ? npSection('Delivered, last 30 days') : '';
+  document.getElementById('done').innerHTML = done.map(label).join('');
+  document.querySelectorAll('.od-label').forEach(b => b.onclick = () => openOrder(+b.dataset.id));
+}
+async function load() {
+  const { data, error } = await sb.from('orders').select('*').order('created_at', { ascending: false }).limit(500);
+  if (error) { document.getElementById('live').innerHTML = `<p class="note">${npEsc(error.message)}</p>`; return; }
+  orders = data; draw();
+}
+
+// ── The order sheet ──
+const sheetEl = document.getElementById('sheet'), box = document.getElementById('box');
+function closeSheet() { sheetEl.hidden = true; edit = null; document.body.classList.remove('tk-noscroll'); if (P.has('open') || P.has('ticket')) history.replaceState(null, '', location.pathname); }
+sheetEl.onclick = e => { if (e.target === sheetEl) closeSheet(); };
+addEventListener('keydown', e => { if (e.key === 'Escape' && !sheetEl.hidden && !document.querySelector('.np-ask')) closeSheet(); });
+function openOrder(id) { const o = orders.find(x => x.id === id); if (o) { edit = JSON.parse(JSON.stringify(o)); drawSheet(); } }
+function newOrder(pre = {}) {
+  edit = { stage: 'requested', vendor: 'PC Connection', items: [{ name: '', qty: 1, cost: '' }], ship_to: 'Service center', carrier: 'UPS', holder: NP_CONFIG.user.email || '', ...pre };
+  const f = fac(edit.facility), a = f && f.administrator_contact;
+  if (!edit.approver_email && a && /@/.test(a.email || '')) { edit.approver_email = a.email; edit.approver_name = a.name || f.administrator || ''; }
+  drawSheet();
+}
+const opt = (list, v) => list.map(x => `<option ${x === v ? 'selected' : ''}>${npEsc(x)}</option>`).join('');
+function approvalBox(o) {
+  if (!o.id) return '<p class="note">Save the order, then send it for approval.</p>';
+  const to = o.approver_name || o.approver_email;
+  const line = o.decision === 'approved' ? `<p class="od-ap ok"><b>Approved</b> by ${npEsc(nameOf(o.decided_by))}, ${npEsc(when(o.decided_at))}.${o.decision_note ? ` “${npEsc(o.decision_note)}”` : ''}</p>`
+    : o.decision === 'declined' ? `<p class="od-ap bad"><b>Declined</b> by ${npEsc(nameOf(o.decided_by))}, ${npEsc(when(o.decided_at))}.${o.decision_note ? ` “${npEsc(o.decision_note)}”` : ''} Change the order and send it again.</p>`
+    : o.approval_sent_at ? `<p class="od-ap">Sent to ${npEsc(to)}, ${npEsc(when(o.approval_sent_at))}. Waiting on them.</p>`
+    : `<p class="od-ap">Not sent yet.</p>`;
+  const can = o.decision !== 'approved' && RANK[o.stage] <= RANK.approval;
+  return line + (can ? `<button type="button" class="pol-btn primary" id="od-send"${npTipAttr('Emails the approver the order and total from you, with a button that records their approval with their name and the time.')}>${sending ? 'Sending…' : o.approval_sent_at ? 'Send again' : 'Send for approval'}</button>` : '');
+}
+function drawSheet() {
+  const o = edit, total = npOrderTotal(o), next = NP_ORDER_STAGES[RANK[o.stage] + 1];
+  sheetEl.hidden = false; document.body.classList.add('tk-noscroll');
+  box.innerHTML = `
+    <div class="od-sh-head"><span class="od-mark lg" aria-hidden="true">${npSvg('orders')}</span><div><div class="od-no">${o.id ? 'Order ' + o.id : 'New order'}${o.ticket_id ? ` · <a href="/helpdesk/?open=${o.ticket_id}">ticket #${o.ticket_id}</a>` : ''}</div><h2 id="od-title">${npEsc(o.id ? npOrderWhat(o) : 'Order equipment')}</h2></div><button type="button" class="tk-x od-x" id="od-close" aria-label="Close">×</button></div>
+    ${o.stage === 'cancelled' ? '<p class="od-ap bad">Cancelled.</p>' : npOrderStrip(o.stage)}
+    ${o.id && o.stage !== 'cancelled' ? `<div class="od-move">${next ? `<button type="button" class="pol-btn" id="od-next" data-s="${next[0]}">Move to ${npEsc(NP_ORDER_LONG[next[0]])} →</button>` : ''}<select class="pol-in od-stage" id="od-stage" aria-label="Set stage">${NP_ORDER_STAGES.map(([k]) => `<option value="${k}" ${k === o.stage ? 'selected' : ''}>${npEsc(NP_ORDER_LONG[k])}</option>`).join('')}</select></div>` : ''}
+    <form class="od-form" id="od-form" novalidate>
+      ${nowCard(o)}
+      <details class="od-all" ${!o.id || o.stage === 'requested' ? 'open' : ''}><summary>All details</summary>
+      <div class="od-sec">Who it's for</div>
+      <div class="od-2"><label><span>Email</span><input class="pol-in" type="email" name="for_email" list="od-people" value="${npEsc(o.for_email || '')}" autocomplete="off"></label>
+        <label><span>Name</span><input class="pol-in" name="for_name" value="${npEsc(o.for_name || '')}" autocomplete="off"></label></div>
+      <label><span>Facility</span><select class="pol-in" name="facility"><option value="">None</option>${facs.map(f => `<option value="${f.id}" ${String(f.id) === String(o.facility || '') ? 'selected' : ''}>${npEsc(f.name)}</option>`).join('')}</select></label>
+      <div class="od-sec">What</div>
+      ${locked(o) ? '<p class="note od-lock">Placed, so the items are locked. To change them, cancel this order and start a new one.</p>' : o.decision === 'approved' ? '<p class="note od-lock">Approved. Changing the items, prices or who it is for sends it back for approval.</p>' : ''}
+      <div class="od-items" id="od-items">${(o.items || []).map((i, n) => `<div class="od-item" data-n="${n}"><input class="pol-in" data-k="name" placeholder="Item" value="${npEsc(i.name || '')}"${locked(o) ? ' disabled' : ''}><input class="pol-in" data-k="qty" type="number" min="1" value="${npEsc(i.qty || 1)}" aria-label="Quantity"${locked(o) ? ' disabled' : ''}><input class="pol-in" data-k="cost" type="number" min="0" step="0.01" placeholder="Each $" value="${npEsc(i.cost ?? '')}" aria-label="Cost each"${locked(o) ? ' disabled' : ''}>${locked(o) ? '' : `<button type="button" class="od-rm" data-rm="${n}" aria-label="Remove item">×</button>`}</div>`).join('')}</div>
+      <div class="od-itemsfoot">${locked(o) ? '<span></span>' : '<button type="button" class="pol-btn" id="od-add">+ Item</button>'}<span class="od-total" id="od-total">${total ? 'Total ' + npMoney(total) : ''}</span></div>
+      <div class="od-formno">${o.form_no ? `<span>Form</span>${copyBtn(o.form_no)}` : o.id ? `<span>Form #</span><button type="button" class="pol-btn" data-form="ERF"${npTipAttr('Equipment Request Form number, like ERF-20260330AT-42A')}>Make ERF #</button><button type="button" class="pol-btn" data-form="CER"${npTipAttr('Capital Expenditure Request number, same pattern')}>Make CER #</button>` : ''}</div>
+      <div class="od-3"><label><span>Vendor</span><input class="pol-in" name="vendor" value="${npEsc(o.vendor || '')}"></label>
+        <label><span>Quote #</span><input class="pol-in" name="quote_no" value="${npEsc(o.quote_no || '')}"></label>
+        <label><span>Order #</span><input class="pol-in" name="order_no" value="${npEsc(o.order_no || '')}"></label></div>
+      <div class="od-sec">Approval</div>
+      <div class="od-2"><label><span>Approver email</span><input class="pol-in" type="email" name="approver_email" list="od-people" value="${npEsc(o.approver_email || '')}" autocomplete="off"></label>
+        <label><span>Approver name</span><input class="pol-in" name="approver_name" value="${npEsc(o.approver_name || '')}" autocomplete="off"></label></div>
+      <div class="od-apbox" id="od-ap">${approvalBox(o)}</div>
+      <div class="od-sec">Shipping</div>
+      <div class="od-3"><label><span>Ship to</span><select class="pol-in" name="ship_to">${opt(SHIP, o.ship_to)}</select></label>
+        <label><span>Carrier</span><select class="pol-in" name="carrier">${opt(CARRIERS, o.carrier)}</select></label>
+        <label><span>Tracking ${o.tracking ? `<a href="${npEsc(npTrackUrl(o.carrier, o.tracking))}" target="_blank" rel="noopener">track ↗</a>` : ''}</span><input class="pol-in" name="tracking" value="${npEsc(o.tracking || '')}"></label></div>
+      <label><span>Tech (who has it now)</span><input class="pol-in" type="email" name="holder" list="od-people" value="${npEsc(o.holder || '')}" autocomplete="off"></label>
+      <label><span>Notes</span><textarea class="pol-in" name="notes" rows="2">${npEsc(o.notes || '')}</textarea></label>
+      </details>
+      <datalist id="od-people">${dir.slice(0, 3000).map(p => `<option value="${npEsc(p.e)}">${npEsc(p.n || '')}</option>`).join('')}</datalist>
+      <p class="od-msg" id="od-msg" role="status"></p>
+      <div class="tk-btns">${o.id && o.stage !== 'cancelled' ? '<button type="button" class="pol-btn od-cancel" id="od-cx">Cancel order</button>' : ''}<button type="button" class="pol-btn" id="od-close2">Close</button><button type="submit" class="pol-btn primary">${o.id ? 'Save' : 'Create order'}</button></div>
+    </form>`;
+  const $ = id => box.querySelector('#' + id), form = $('od-form'), say = (t, bad) => { $('od-msg').textContent = t; $('od-msg').classList.toggle('err', !!bad); };
+  $('od-close').onclick = $('od-close2').onclick = closeSheet;
+  const readItems = () => { edit.items = [...box.querySelectorAll('.od-item')].map(r => ({ name: r.querySelector('[data-k=name]').value.trim(), qty: Math.max(1, +r.querySelector('[data-k=qty]').value || 1), cost: r.querySelector('[data-k=cost]').value === '' ? '' : +r.querySelector('[data-k=cost]').value })); };
+  const readForm = () => { if (!locked(edit)) readItems(); new FormData(form).forEach((v, k) => { edit[k] = String(v).trim(); }); box.querySelectorAll('[data-f]').forEach(x => { edit[x.dataset.f] = String(x.value).trim(); }); };
+  // The step card's button: save what's in it and move on
+  box.querySelectorAll('[data-go]').forEach(b => b.onclick = () => setStage(b.dataset.go));
+  box.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); const t = b.innerHTML; b.textContent = 'Copied'; setTimeout(() => { b.innerHTML = t; }, 1200); } catch {} });
+  box.querySelectorAll('[data-form]').forEach(b => b.onclick = async () => {
+    readForm();
+    if (!edit.facility) return say('Pick the facility first. The form number ends with it.', 1);
+    b.disabled = true;
+    try { edit.form_no = await makeFormNo(b.dataset.form); if (await save(say)) { drawSheet(); box.querySelector('#od-msg').textContent = 'Form number ' + edit.form_no + ' saved.'; } }
+    catch (e) { say("Couldn't make it: " + e.message, 1); b.disabled = false; }
+  });
+  box.querySelector('#od-items').oninput = () => { readItems(); const t = npOrderTotal(edit); $('od-total').textContent = t ? 'Total ' + npMoney(t) : ''; };
+  if ($('od-add')) $('od-add').onclick = () => { readForm(); edit.items.push({ name: '', qty: 1, cost: '' }); drawSheet(); box.querySelector('.od-item:last-child input').focus(); };
+  box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { readForm(); edit.items.splice(+b.dataset.rm, 1); if (!edit.items.length) edit.items.push({ name: '', qty: 1, cost: '' }); drawSheet(); });
+  form.elements.for_email.onchange = () => { const p = dir.find(d => d.e === form.elements.for_email.value.trim().toLowerCase()); if (p && p.n && !form.elements.for_name.value) form.elements.for_name.value = p.n; };
+  form.elements.approver_email.onchange = () => { const p = dir.find(d => d.e === form.elements.approver_email.value.trim().toLowerCase()); if (p && p.n) form.elements.approver_name.value = p.n; };
+  form.elements.facility.onchange = () => { const f = fac(form.elements.facility.value), a = f && f.administrator_contact;
+    if (a && /@/.test(a.email || '') && !form.elements.approver_email.value) { form.elements.approver_email.value = a.email; form.elements.approver_name.value = a.name || f.administrator || ''; } };
+  // Save closes the panel, with a short "Order N saved" bar so it feels done
+  form.onsubmit = async e => {
+    e.preventDefault(); readForm(); if (!(await save(say))) return;
+    const n = edit && edit.id; closeSheet();
+    const bar = document.createElement('div'); bar.className = 'np-undo'; bar.setAttribute('role', 'status');
+    bar.innerHTML = `<span>Order ${n || ''} saved</span>`; document.body.appendChild(bar);
+    setTimeout(() => { bar.classList.add('out'); setTimeout(() => bar.remove(), 250); }, 2500);
+  };
+  const setStage = async s => { readForm(); edit.stage = s; if (await save(say)) { say(`Moved to ${NP_ORDER_LONG[s]}.`); if (s === 'delivered') box.querySelector('#od-rc')?.focus(); } };
+  if ($('od-rc-go')) $('od-rc-go').onclick = () => sendReceipt(say);
+  if ($('od-next')) $('od-next').onclick = () => setStage($('od-next').dataset.s);
+  if ($('od-stage')) $('od-stage').onchange = () => setStage($('od-stage').value);
+  if ($('od-cx')) $('od-cx').onclick = async () => { const r = await npAsk({ title: 'Cancel this order?', text: 'It leaves the board. The record stays.', buttons: [['', 'Keep it'], ['go', 'Cancel order', 1]] }); if (r.pick === 'go') setStage('cancelled'); };
+  box._read = readForm; box._say = say;
+}
+// Send for approval is redrawn when an approval lands, so it listens on the box
+box.addEventListener('click', e => { if (e.target.closest('#od-send, [data-send]') && !sending && box._read) sendApproval(box._read, box._say); });
+const FIELDS = ['stage', 'ticket_id', 'for_email', 'for_name', 'facility', 'items', 'vendor', 'quote_no', 'order_no', 'ship_to', 'carrier', 'tracking', 'holder', 'approver_email', 'approver_name', 'notes', 'form_no'];
+async function save(say) {
+  const o = edit, row = {};
+  FIELDS.forEach(k => { if (k in o) row[k] = o[k] === '' ? null : o[k]; });
+  row.items = (o.items || []).filter(i => i.name); row.for_email = row.for_email && row.for_email.toLowerCase(); row.approver_email = row.approver_email && row.approver_email.toLowerCase();
+  if (!row.items.length) { say('Add at least one item.', 1); return false; }
+  const fresh = !o.id, was = orders.find(x => x.id === o.id);
+  // Approved, then changed: say so before it goes back for approval (the database enforces it either way)
+  const sig = x => JSON.stringify([(x.items || []).filter(i => i.name).map(i => [String(i.name).trim(), String(i.qty ?? ''), String(i.cost ?? '')]), String(x.for_email || '').toLowerCase()]);
+  if (was && was.decision === 'approved' && !locked(was) && sig(was) !== sig(row)) {
+    const r = await npAsk({ title: 'Send it back for approval?', text: `${was.approver_name || nameOf(was.decided_by)} approved ${npMoney(npOrderTotal(was))}. This changes the items, prices or who it is for, so it needs approval again. The old approval link stops working.`, buttons: [['', 'Keep editing'], ['go', 'Save and re-approve', 1]] });
+    if (r.pick !== 'go') return false;
+  }
+  const { data, error } = fresh ? await sb.from('orders').insert(row).select().single() : await sb.from('orders').update(row).eq('id', o.id).select().single();
+  if (error) { say("Couldn't save: " + error.message, 1); return false; }
+  const i = orders.findIndex(x => x.id === data.id); if (i >= 0) orders[i] = data; else orders.unshift(data);
+  // From a ticket: the ticket waits on the order (Pending stops its clock), with a note saying so
+  if (fresh && data.ticket_id) {
+    const { data: t } = await sb.from('tickets').select('status').eq('id', data.ticket_id).maybeSingle();
+    await sb.from('ticket_actions').insert({ ticket_id: data.ticket_id, kind: 'note', body: `Order ${data.id} started in Northpoint: ${npOrderWhat(data)}. Waiting on the order.` });
+    if (t && t.status === 'active') await sb.from('ticket_actions').insert({ ticket_id: data.ticket_id, kind: 'status', value: 'pending' });
+  }
+  edit = JSON.parse(JSON.stringify(data)); draw(); drawSheet(); return true;
+}
+async function sendApproval(readForm, say) {
+  readForm();
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(edit.approver_email || '')) return say('Add the approver email.', 1);
+  if (String(edit.approver_email).toLowerCase() === String(edit.created_by || NP_CONFIG.user.email || '').toLowerCase()) return say("You made this order, so someone else has to approve it.", 1);
+  const r = await npAsk({ title: `Send to ${edit.approver_name || edit.approver_email}?`, text: `They get an email from you with the order${npOrderTotal(edit) ? ', ' + npMoney(npOrderTotal(edit)) : ''}, and a button that records their approval.`, buttons: [['', 'Cancel'], ['go', 'Send', 1]] });
+  if (r.pick !== 'go') return;
+  if (!(await save(say))) return;
+  sending = edit.id; drawSheet(); box.querySelector('#od-msg').textContent = 'Sending…';
+  const { data: a, error } = await sb.from('ticket_actions').insert({ ticket_id: 0, kind: 'create', body: 'Equipment approval', data: { approval: { order_id: edit.id } } }).select().single();
+  if (error) { sending = null; drawSheet(); return box.querySelector('#od-msg').textContent = "Couldn't send: " + error.message; }
+  for (let n = 0; n < 30; n++) {
+    await new Promise(res => setTimeout(res, 2500));
+    const { data: x } = await sb.from('ticket_actions').select('done_at,error,result').eq('id', a.id).maybeSingle();
+    if (x && x.done_at) {
+      sending = null; await load(); if (edit) { openOrder(a.data.approval.order_id); }
+      const m = box.querySelector('#od-msg'); if (m) { m.textContent = x.error ? "Couldn't send: " + x.error : `Sent. It's in FreeScout as #${(x.result || {}).number}, so their reply comes back to you.`; m.classList.toggle('err', !!x.error); }
+      return;
+    }
+  }
+  sending = null; const m = box.querySelector('#od-msg'); if (m) m.textContent = 'Still waiting on the relay. It will send when it catches up.';
+}
+document.getElementById('new').onclick = () => newOrder();
+(async () => {
+  if (!NP_HOSTED) { document.getElementById('live').innerHTML = '<p class="note">Orders live on the hosted site (northpoint.nacsi.co).</p>'; return; }
+  sb = await npSb();
+  const [f, d] = await Promise.all([npData('facilities'), npStoreGet('directory')]);
+  facs = (f || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name))); dir = (d && d.people) || [];
+  await load();
+  if (P.get('open')) openOrder(+P.get('open'));
+  else if (P.get('ticket')) {   // Make an order, from a ticket
+    const id = +P.get('ticket'), have = orders.find(o => o.ticket_id === id && o.stage !== 'cancelled');
+    if (have) openOrder(have.id);
+    else {
+      const { data: t } = await sb.from('tickets').select('id,number,subject,customer_name,customer_email,location').eq('id', id).maybeSingle();
+      const m = t && String(t.location || '').match(/^\s*(\d+)/);
+      newOrder(t ? { ticket_id: t.id, for_email: (t.customer_email || '').toLowerCase(), for_name: t.customer_name || '', facility: m ? String(+m[1]) : '', notes: t.subject ? `From ticket #${t.number}: ${t.subject}` : '' } : { ticket_id: id });
+    }
+  }
+  sb.channel('orders').on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, p => {
+    const n = p.new; if (!n || !n.id) return;
+    const i = orders.findIndex(x => x.id === n.id); if (i >= 0) orders[i] = n; else orders.unshift(n); draw();
+    if (edit && edit.id === n.id && !sending) { edit.decision = n.decision; edit.decided_by = n.decided_by; edit.decided_at = n.decided_at; edit.decision_note = n.decision_note; edit.approval_sent_at = n.approval_sent_at; edit.created_by = n.created_by;
+      if (n.stage !== edit.stage) { edit.stage = n.stage; drawSheet(); } else { const ap = document.getElementById('od-ap'); if (ap) ap.innerHTML = approvalBox(edit); } }
+  }).subscribe();
+})();
+
+</script>
+</body>
+</html>

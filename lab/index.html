@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css">
+<link rel="stylesheet" href="/assets/hub.css">
+<link rel="stylesheet" href="/assets/v2.css">
+
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div id="lab"></div>
+
+    </div>
+  </div>
+</div>
+<script src="/assets/fire.js"></script>
+<script>
+npShell(null);
+
+document.getElementById('head').innerHTML = npHead({ title: 'Lab', desc: 'x', eyebrow: 'Owner' });
+document.querySelector('#np-ph-text p').textContent = 'Every reward moment, on demand. Nothing here touches real tickets.';
+const STAR = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/></svg>`;
+const box = (n, label) => `<span class="tk-bx ${n > 0 ? 'got' : ''}"><span class="tk-sq pop"><span class="tk-st">${[1, 2, 3].map(k => `<i class="${n >= k ? 'f' : ''}" style="--d:${k * 280}ms">${STAR}</i>`).join('')}</span></span><small>${label}</small></span>`;
+let F = { techs: {}, cfg: {}, rows: [] }, cfg = {}, staff = [], pick = '';
+const lab = document.getElementById('lab');
+function draw() {
+  const names = [...new Set([...staff.map(p => p.name), ...Object.keys(F.techs)])].filter(n => !npFireBot(n)).sort();
+  if (!pick) pick = NP_CONFIG.user.fullName || names[0];
+  const sim = npFireCompute(F.rows, Date.now(), cfg), R = npFireRules(cfg), pr = cfg.pronouns || {};
+  const fake = { name: pick, streak: R.need + 2, lit: true, litAt: Date.now() };
+  lab.innerHTML = `
+  ${npSection('On fire')}
+  <div class="lab-row">
+    <label class="lab-f"><span>Tech</span><select class="pol-in" id="who">${names.map(n => `<option ${n === pick ? 'selected' : ''}>${npEsc(n)}</option>`).join('')}</select></label>
+    <button type="button" class="pol-btn primary" id="burst">Light it up</button>
+    <label class="lab-f lab-chk"><input type="checkbox" id="auto"> Auto-play everything</label>
+  </div>
+  <div class="lab-demo">
+    <div class="ov-person on-fire"><span class="role-av" style="background:#7c3aed">${npEsc(npInitials ? npInitials(pick) : pick.slice(0, 2))}</span><div class="ov-who"><b>${npEsc(pick.split(' ')[0])}</b><small>Overview card</small>${npFireBadge(fake, cfg, { short: true })}</div><div class="ov-today"><span class="note">Nothing due today</span></div><div class="ov-week"></div></div>
+    <p class="lab-cap">Overview: their card, everyone sees it</p>
+    <div>${npFireBadge(fake, cfg, { big: true })}</div><p class="lab-cap">Overview: your own greeting</p>
+    <div>${npFireBadge(fake, cfg)}</div><p class="lab-cap">Tickets: header, and the leaderboard</p>
+  </div>
+  <div class="lab-two">
+    <div class="v2-card lab-card"><h3>What it says</h3>${names.map(n => `<div class="lab-pr"><b>${npEsc(n)}</b><select class="pol-in" data-pr="${npEsc(n)}">${[['', 'First name'], ['he', 'He'], ['she', 'She'], ['they', 'They']].map(([v, l]) => `<option value="${v}" ${(pr[n] || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="lab-say">${npEsc(npFireLine(n, cfg))}</span></div>`).join('')}</div>
+    <div class="v2-card lab-card"><h3>Rules</h3>
+      <label class="lab-f"><span>In a row to light up</span><input class="pol-in" type="number" min="2" max="12" id="need" value="${R.need}"></label>
+      <label class="lab-f"><span>Fast means closed within (workdays)</span><input class="pol-in" type="number" min="1" max="10" id="fast" value="${R.fastDays}"></label>
+      <p class="note">${npRulesLine(cfg)}</p>
+      <table class="lab-t"><thead><tr><th>Last 12 months</th><th>Fires</th><th>Best</th><th>Now</th></tr></thead><tbody>${Object.values(sim).filter(x => x.best || x.fires).sort((a, b) => b.fires - a.fires).map(x => `<tr><td>${npEsc(x.name)}</td><td>${x.fires}</td><td>${x.best}</td><td>${x.lit ? '🔥 ' + x.streak : x.streak ? x.streak + ' going' : '–'}</td></tr>`).join('')}</tbody></table>
+      <div class="tk-btns"><span class="note" id="saved"></span><button type="button" class="pol-btn primary" id="save">Save rules and names</button></div></div>
+  </div>
+  ${npSection('Ticket stars')}
+  <div class="lab-row"><button type="button" class="pol-btn" id="stars">Replay stars</button><button type="button" class="pol-btn" id="tro">Replay trophy</button></div>
+  <div class="lab-demo" id="stardemo"></div>
+  ${npSection('Rating, as staff see it')}
+  <div class="lab-row"><button type="button" class="pol-btn" id="rr">Reset</button><span class="note">Tap a face, then Send. Made-up ticket, nothing saved.</span></div>
+  <iframe class="lab-frame" id="mt" src="/my-tickets/?lab=1" title="My tickets, lab"></iframe>`;
+  stars();
+  lab.querySelector('#who').onchange = e => { pick = e.target.value; draw(); };
+  lab.querySelector('#burst').onclick = () => npFireBurst(fake, cfg, true);
+  lab.querySelector('#stars').onclick = stars;
+  lab.querySelector('#tro').onclick = () => { const t = lab.querySelector('.tk-tro'); if (t) { t.classList.remove('pop'); void t.offsetWidth; t.classList.add('pop'); t.style.animationDelay = '0s'; } };
+  lab.querySelector('#rr').onclick = () => { lab.querySelector('#mt').src = '/my-tickets/?lab=1&r=' + Date.now(); };
+  lab.querySelectorAll('[data-pr]').forEach(sel => sel.onchange = () => { cfg.pronouns = { ...(cfg.pronouns || {}), [sel.dataset.pr]: sel.value }; draw(); });
+  const num = (id, k, lo, hi) => lab.querySelector(id).onchange = e => { cfg[k] = Math.max(lo, Math.min(hi, +e.target.value || NP_FIRE[k])); draw(); };
+  num('#need', 'need', 2, 12); num('#fast', 'fastDays', 1, 10);
+  lab.querySelector('#save').onclick = async () => { const ok = await npStorePut('fire', cfg); lab.querySelector('#saved').textContent = ok ? 'Saved. Live for everyone on their next load.' : "Couldn't save."; };
+  const au = lab.querySelector('#auto'); au.checked = !!auto; au.onchange = () => { auto = au.checked ? setInterval(tour, 7000) : (clearInterval(auto), null); if (auto) tour(); };
+}
+let auto = null, step = 0;
+function tour() { [() => lab.querySelector('#burst').click(), stars, () => lab.querySelector('#tro').click()][step++ % 3](); }
+function stars() { const d = document.getElementById('stardemo'); if (!d) return;
+  d.innerHTML = `<span class="tk-tray gold" style="display:inline-grid"><span class="tk-clocks"><span class="note">Response took 12m · Resolution 3h</span></span><span class="tk-boxes">${box(3, 'Response')}${box(3, 'Resolution')}${box(3, 'Reaction')}</span></span> <span class="tk-tro pop" style="animation-delay:1.2s">🏆</span>`; }
+(async () => {
+  if (!npCan(NP_OWNER)) { lab.innerHTML = '<p class="note">Nothing here.</p>'; return; }
+  lab.innerHTML = '<p class="note">Loading…</p>';
+  [F, staff] = await Promise.all([npFireLoad(), npData('it_staff').catch(() => [])]);
+  cfg = JSON.parse(JSON.stringify(F.cfg || {}));
+  draw();
+})();
+
+</script>
+</body>
+</html>

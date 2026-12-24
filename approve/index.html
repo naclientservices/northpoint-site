@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Equipment approval · North American Client Services</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="theme-color" content="#0b1324">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/assets/landing.css">
+<script src="/assets/app.js"></script>
+<script src="/assets/auth.js"></script>
+<script>npRequireAuth();</script>
+</head>
+<body class="mt">
+<header class="lp-top">
+  <a class="lp-brand" href="/my-tickets/"><img src="/assets/nacs-mark-white.png" alt=""><span>IT Help</span></a>
+</header>
+
+<main class="mt-main">
+  <div class="mt-head">
+    <div><div class="lp-eyebrow"><i></i><span id="who">North American Client Services</span></div><h1>Equipment approval</h1></div>
+  </div>
+  <div id="card"><p class="mt-empty">Loading…</p></div>
+  <p class="mt-fine">Your approval is saved with your name and the time. Questions or changes? Reply to the email from IT.</p>
+  <p class="mt-fine"><a class="ap-home" href="/my-tickets/">See your tickets and orders →</a></p>
+</main>
+
+<script>
+// One order, one decision. The link carries the order and its key; the signed-in approver's email has to match.
+(async function () {
+  const $ = id => document.getElementById(id), P = new URLSearchParams(location.search);
+  const id = +P.get('o'), key = P.get('k') || '';
+  const say = h => { $('card').innerHTML = h; };
+  if (!id || !/^[0-9a-f-]{36}$/i.test(key)) return say('<div class="mt-card ap-card"><p class="ap-p">This link is missing part of the order. Open it again from the email.</p></div>');
+  let sb;
+  try { sb = await npSb(); } catch (e) { return say(`<p class="mt-empty">${npEsc(e.message)}</p>`); }
+  const { data: s } = await sb.auth.getSession();
+  if (!s.session) return location.replace('/?next=' + encodeURIComponent(location.pathname + location.search));
+  $('who').textContent = s.session.user.email;
+  const when = iso => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  async function draw(note) {
+    const { data: o, error } = await sb.rpc('order_for_approval', { p_id: id, p_key: key });
+    if (error || !o) return say('<div class="mt-card ap-card"><p class="ap-p">This approval link is not valid anymore. Ask IT to send it again.</p></div>');
+    const items = (o.items || []), total = npOrderTotal(o);
+    const rows = items.map(i => `<tr><td>${npEsc((+i.qty || 1) + ' × ' + (i.name || ''))}</td><td class="ap-r">${+i.cost ? npMoney((+i.qty || 1) * +i.cost) : ''}</td></tr>`).join('');
+    const done = o.decision ? `<div class="ap-done ${o.decision === 'approved' ? 'ok' : 'bad'}"><span class="ap-check" aria-hidden="true">${o.decision === 'approved' ? '✓' : '×'}</span><div><b>${o.decision === 'approved' ? 'Approved' : 'Declined'}</b><span>${npEsc(o.decided_by || '')}, ${npEsc(when(o.decided_at))}</span></div></div>` : '';
+    const notMine = !o.decision && !o.mine ? `<p class="ap-p ap-warn">This approval was sent to ${npEsc(o.approver_email || 'someone else')}. Sign in with that account to approve it.</p>` : '';
+    say(`<div class="mt-card ap-card">
+      <div class="ap-top"><span class="ap-no">Order ${o.id}</span>${o.quote_no ? `<span>${npEsc([o.vendor, o.quote_no].filter(Boolean).join(' quote #'))}</span>` : ''}</div>
+      <div class="ap-total">${total ? npMoney(total) : npEsc(npOrderWhat(o))}</div>
+      ${total ? '<div class="ap-sub">Total before tax and shipping</div>' : ''}
+      <table class="ap-items">${rows}</table>
+      <dl class="ap-meta">${o.for_name || o.for_email ? `<dt>For</dt><dd>${npEsc([o.for_name, o.for_email].filter(Boolean).join(' · '))}</dd>` : ''}<dt>Requested by</dt><dd>${npEsc(o.created_by || 'IT')}</dd></dl>
+      ${o.notes ? `<p class="ap-note">${npEsc(o.notes)}</p>` : ''}
+      ${done}${notMine}
+      ${!o.decision && o.mine ? `<label class="ap-lbl">Note for IT <small>(optional)</small><textarea id="note" class="ap-in" rows="2" maxlength="1000"></textarea></label>
+        <p class="mt-msgline" id="msg" role="status">${npEsc(note || '')}</p>
+        <div class="mt-row end"><button type="button" class="mt-btn" id="no">Decline</button><button type="button" class="mt-btn primary" id="yes">Approve</button></div>` : ''}
+    </div>`);
+    const go = async d => {
+      $('yes').disabled = $('no').disabled = true;
+      const { error: e } = await sb.rpc('decide_order', { p_id: id, p_key: key, p_decision: d, p_note: $('note').value.trim() || null });
+      if (e) { $('msg').textContent = e.message; $('msg').classList.add('err'); $('yes').disabled = $('no').disabled = false; return; }
+      draw();
+    };
+    if ($('yes')) { $('yes').onclick = () => go('approved'); $('no').onclick = () => { if (!$('note').value.trim()) { $('msg').textContent = 'Add a short note so IT knows what to change.'; $('note').focus(); return; } go('declined'); }; }
+  }
+  draw();
+})();
+</script>
+</body>
+</html>
