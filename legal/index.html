@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Legal holds · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css?v=0c93cfac">
+<link rel="stylesheet" href="/assets/hub.css?v=901a71a8">
+<link rel="stylesheet" href="/assets/v2.css?v=9a5fbc62">
+
+<script>window.NP_MAIL_V = "f0e886ee";</script>
+<script src="/assets/app.js?v=cc2daf2c"></script>
+<script src="/assets/auth.js?v=6dfe6e2c"></script>
+<script src="/assets/card.js?v=bbe4ccd2"></script>
+<script src="/assets/looks.js?v=d4997c09"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="pl-stats mt-tiles animate-2" id="tiles"></div>
+      <div id="s-open"></div><div id="open" class="animate-3"></div>
+      <div id="s-done"></div><div id="done"></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('legal');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Legal holds', desc: 'x', eyebrow: 'IT' });
+document.querySelector('#np-ph-text p').innerHTML = 'Discovery requests and litigation holds, step by step. Start one from its ticket with Legal hold. Steps are set in <a href="/settings/#workflows">Settings</a>.';
+const day = iso => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const first = s => String(s || '').split(/[\s@]/)[0];
+const today = () => new Date().toISOString().slice(0, 10);
+let rows = [], tix = new Map();
+function card(r) {
+  const t = tix.get(r.ticket_id) || {}, n = r.steps.filter(x => x.done_at).length, next = r.steps.find(x => !x.done_at);
+  const late = next && next.due && next.due < today(), dl = r.deadline ? Math.round((new Date(r.deadline + 'T12:00') - new Date(today() + 'T12:00')) / 864e5) : null;
+  return `<a class="fl-row" href="/helpdesk/?open=${r.ticket_id}">
+    <div><h3><small>#${npEsc(String(t.number || r.ticket_id))}</small>${npEsc(t.subject || 'Ticket ' + r.ticket_id)}</h3>
+      <div class="fl-meta">${npEsc(r.name)} · started ${day(r.created_at)}${t.customer_name ? ' · for ' + npEsc(t.customer_name) : ''}${t.assignee_name ? ' · assigned ' + npEsc(first(t.assignee_name)) : ''}</div></div>
+    <div class="fl-side"><b>${n} of ${r.steps.length}</b>${r.status === 'done' ? 'finished ' + day(r.done_at) : next ? `<span class="${late ? 'late' : ''}">Next: ${npEsc(next.label)}${next.due ? (late ? ' · late' : ' · by ' + day(next.due + 'T12:00')) : ''}</span>` : ''}${dl !== null && r.status !== 'done' ? `<br><span class="${dl < 0 ? 'late' : ''}">Deadline ${day(r.deadline + 'T12:00')} · ${dl < 0 ? -dl + ' days past' : dl === 0 ? 'today' : dl + ' days left'}</span>` : ''}</div>
+    <div class="fl-dots">${r.steps.map(x => `<span class="${x.done_at ? 'on' : x === next ? 'next' : ''}"${npTipAttr(x.done_at ? `${x.label}: ${x.done_name || x.done_by}, ${day(x.done_at)}` : x.label)}>${x.done_at ? '✓ ' : ''}${npEsc(x.label)}${x.done_at ? ' · ' + npEsc(first(x.done_name || x.done_by)) : ''}</span>`).join('')}</div>
+  </a>`;
+}
+function draw() {
+  const vis = rows, open = vis.filter(r => r.status === 'open'), done = vis.filter(r => r.status === 'done');
+  const lateN = open.filter(r => { const x = r.steps.find(s => !s.done_at); return x && x.due && x.due < today(); }).length;
+  const tile = (k, v, sub) => `<div class="v2-card mt-tile"><div class="mt-k">${npEsc(k)}</div><div class="pl-big">${npEsc(String(v))}</div><div class="sub">${npEsc(sub)}</div></div>`;
+  document.getElementById('tiles').innerHTML = tile('In progress', open.length, lateN ? `${lateN} with a late step` : 'nothing late')
+    + tile('Finished', done.length, 'last year');
+  document.getElementById('s-open').innerHTML = npSection(`In progress (${open.length})`);
+  document.getElementById('open').innerHTML = open.map(card).join('') || '<p class="note">No legal holds in progress. Open the discovery ticket and pick Legal hold.</p>';
+  document.getElementById('s-done').innerHTML = done.length ? npSection(`Finished (${done.length})`) : '';
+  document.getElementById('done').innerHTML = done.map(card).join('');
+}
+async function load(sb) {
+  const since = new Date(Date.now() - 365 * 864e5).toISOString();
+  const { data, error } = await sb.from('ticket_flows').select('*').eq('flow', 'legal').neq('status', 'cancelled').or(`status.eq.open,done_at.gte.${since}`).order('created_at', { ascending: false });
+  if (error) { document.getElementById('tiles').innerHTML = `<p class="note">${npEsc(error.message)}</p>`; return; }
+  rows = data || [];
+  const ids = [...new Set(rows.map(r => r.ticket_id))].filter(id => !tix.has(id));
+  if (ids.length) { const { data: t } = await sb.from('tickets').select('id,number,subject,status,customer_name,assignee_name').in('id', ids); (t || []).forEach(x => tix.set(x.id, x)); }
+  draw();
+}
+(async () => {
+  if (!NP_HOSTED) { document.getElementById('tiles').innerHTML = '<p class="note">Legal holds show on the hosted site (northpoint.nacsi.co).</p>'; return; }
+  await npHoursLoad();
+  const sb = await npSb(); await load(sb);
+  let tm; sb.channel('legal').on('postgres_changes', { event: '*', schema: 'public', table: 'ticket_flows' }, () => { clearTimeout(tm); tm = setTimeout(() => load(sb), 500); }).subscribe();
+})();
+
+</script>
+</body>
+</html>

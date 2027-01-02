@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plan the work</title>
+<!-- Built by tools/build_pages.py into work/plan/index.html. Flow: assets/plan-flow.js -->
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap">
+<link rel="stylesheet" href="/assets/plan-flow.css?v=5aea0da5">
+<script src="/assets/app.js?v=cc2daf2c"></script>
+<script src="/assets/auth.js?v=6dfe6e2c"></script>
+<script>npRequireAuth();</script>
+</head>
+<body data-screen="home">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-hw" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 7h11l5 3-5 3H4z"/><path d="M8 13v4M5 19h6"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 17h2"/><path d="M3 9a5 5 0 0 1 0 6M21 9a5 5 0 0 0 0 6"/></symbol>
+  <symbol id="i-fac" viewBox="0 0 24 24"><path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/></symbol>
+  <symbol id="i-net" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M12 7v5M12 12l-6 5M12 12l6 5"/></symbol>
+  <symbol id="i-no" viewBox="0 0 24 24"><path d="M7 12h10"/></symbol>
+  <symbol id="i-plan" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2z"/><path d="M14 6v12" stroke-dasharray="2 2.5"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-later" viewBox="0 0 24 24"><path d="M5 12h12M13 7l5 5-5 5"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-biz" viewBox="0 0 24 24"><path d="M4 20V8h6v12M10 20V4h10v16M3 20h18"/><path d="M14 8h2M14 12h2M14 16h2"/></symbol>
+  <symbol id="i-it" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M8 7h.01M8 17h.01"/></symbol>
+</defs></svg>
+
+<header class="top">
+  <div class="brand"><span class="eyebrow">Northpoint</span><span class="crumb" id="crumb" title="Back to Open Work">Open Work</span></div>
+  <div class="deckprog" id="deckprog">
+    <div class="count"><span class="roll" id="cnum"><span>1</span></span><span class="of" id="cof">of 18</span></div>
+    <div class="tiles" id="tiles"></div>
+  </div>
+  <button class="exit" id="exitBtn">Exit <kbd>Esc</kbd></button>
+</header>
+
+<section class="screen" id="home">
+  <div class="in">
+    <div class="eyebrow">Projects</div>
+    <h1>Plan the work</h1>
+    <p class="sub" id="homeSub">Loading…</p>
+    <div class="entries">
+      <button class="entry pile" id="goDeck">
+        <kbd>1</kbd>
+        <div class="fan"><i></i><i></i><i></i></div>
+        <h3>Sort the pile</h3>
+        <p id="pileSub">One project at a time. About 30 seconds each.</p>
+        <span class="resume" id="resume" hidden></span>
+      </button>
+      <button class="entry new" id="goNew">
+        <kbd>2</kbd>
+        <span class="plus"><svg class="ic"><use href="#i-plus"/></svg></span>
+        <h3>New project</h3>
+        <p>Same questions, blank card.</p>
+      </button>
+    </div>
+  </div>
+</section>
+
+<section class="screen" id="flow">
+  <div class="grid">
+    <div class="qcol">
+      <div class="qwrap" id="qwrap"></div>
+      <div class="keys"><span><kbd>1</kbd>-<kbd>9</kbd> pick</span><span><kbd>Enter</kbd> continue</span><span><kbd>&larr;</kbd> back</span><span><kbd>Esc</kbd> exit, progress kept</span></div>
+    </div>
+    <div class="ccol">
+      <div class="deck" id="deck">
+        <div class="ghost g2" id="g2"></div>
+        <div class="ghost g1" id="g1"></div>
+        <article class="pcard" id="pcard">
+          <div class="sheen" id="sheen"></div>
+          <div class="pc-top">
+            <span class="slot mark" data-slot="template"><svg class="ic"><use href="#i-no"/></svg></span>
+            <span class="slot pill" data-slot="type">Type</span>
+            <span class="slot pill" data-slot="facility">Where</span>
+            <span class="seal" id="seal"><span class="rip"></span><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="20.5" fill="rgba(138,154,91,.16)" stroke="#c8d49a" stroke-width="1.2"/><circle cx="22" cy="22" r="16" fill="none" stroke="rgba(200,212,154,.35)" stroke-width="1" stroke-dasharray="1.5 2.5"/><path d="M22 10.5l2.6 8.9 8.9 2.6-8.9 2.6L22 33.5l-2.6-8.9-8.9-2.6 8.9-2.6z" fill="#c8d49a"/></svg></span>
+          </div>
+          <h2 class="slot pc-title" data-slot="title">Untitled</h2>
+          <div class="slot pc-tpl" data-slot="tplname"></div>
+          <div class="slot pc-stage" data-slot="stage">
+            <div class="trk"><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i></div>
+            <div class="lbls"><span>Scope</span><span>Plan</span><span>Build</span><span>Check</span><span>Close</span></div>
+          </div>
+          <div class="pc-grid">
+            <div class="slot f" data-slot="owner"><label>Owner</label><div class="v"></div></div>
+            <div class="slot f" data-slot="date"><label>Next date</label><div class="v"></div></div>
+          </div>
+          <div class="slot f pc-next" data-slot="next"><label>Next step</label><div class="v"></div></div>
+          <div class="slot f pc-done" data-slot="done"><label>Done means</label><div class="v"></div></div>
+          <div class="stamp" id="stamp">Ticket</div>
+        </article>
+      </div>
+      <div class="pipe" id="pipe"></div>
+    </div>
+  </div>
+</section>
+
+<section class="screen" id="end"><div class="in" id="endIn"></div></section>
+
+<div id="fx"></div>
+
+<script src="/assets/work-pipe.js?v=7fb826bd"></script>
+<script src="/assets/plan-flow.js?v=6cbb1fd9"></script>
+</body>
+</html>

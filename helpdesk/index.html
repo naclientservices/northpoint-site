@@ -1,0 +1,1528 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tickets · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css?v=0c93cfac">
+<link rel="stylesheet" href="/assets/hub.css?v=901a71a8">
+<link rel="stylesheet" href="/assets/v2.css?v=9a5fbc62">
+
+<script>window.NP_MAIL_V = "f0e886ee";</script>
+<script src="/assets/app.js?v=cc2daf2c"></script>
+<script src="/assets/auth.js?v=6dfe6e2c"></script>
+<script src="/assets/card.js?v=bbe4ccd2"></script>
+<script src="/assets/looks.js?v=d4997c09"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="tk-sites animate-2" id="sites" role="group" aria-label="Website status" hidden></div>
+      <div class="tk-lane st-active animate-2" id="lane">
+      <div class="tk-vip" id="vip" hidden></div>
+      <div class="tk-mine" id="mysteps" hidden></div>
+      <div class="tk-batches" id="batches" role="group" aria-label="Batch"></div>
+      <div class="tk-bar animate-2"><span id="facchip"></span><input type="search" id="q" class="pol-in" placeholder="Search all tickets: number, subject, person, facility" aria-label="Search all tickets, closed included"><span class="tk-sts" id="stseg" role="group" aria-label="Status"></span><button type="button" class="tk-sortbtn" id="tk-sort"></button><span class="note" id="sync" role="status"></span><button type="button" class="pol-btn tk-focusbtn" id="tk-focus" aria-keyshortcuts="f">Focus</button><button type="button" class="pol-btn primary tk-newbtn" id="tk-new">+ New ticket</button></div>
+      <div id="follow" class="tk-follow"></div>
+      <div id="list" class="tk-list animate-3"></div></div><div id="health" class="hh" hidden></div><datalist id="tk-people"></datalist>
+      <div class="tk-sheet" id="sheet" hidden><div class="tk-sheet-box" role="dialog" aria-modal="true" aria-labelledby="tk-title" id="sheetbox"></div></div>
+
+    </div>
+  </div>
+</div>
+<script src="/assets/fire.js?v=39c534bb"></script><script src="/assets/offboard.js?v=2f9f6f90"></script><script src="/assets/flow-drawer.js?v=7cabade8"></script>
+<script>
+npShell('helpdesk');
+
+document.getElementById('head').innerHTML = npHead({ title: 'Tickets', desc: 'Helpdesk tickets from FreeScout.', eyebrow: 'IT' });
+document.querySelector('#np-ph-text p').innerHTML = 'Helpdesk tickets from <a href="http://freescout.nahc.com/" target="_blank" rel="noopener">FreeScout</a>.';
+if (npMetrics() || npCan(NP_ADMIN)) document.getElementById('np-ph-tools').insertAdjacentHTML('beforeend', `<div class="mt-row tk-links">${npCan(NP_ADMIN) ? '<a class="mt-btn mt-btn-bots" href="/helpdesk/bots.html"><svg class="tk-li-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01"/></svg>Bots<span class="mt-cnt" id="bots-n"></span><span class="mt-arr" aria-hidden="true">→</span></a>' : ''}${npMetrics() ? `<a class="mt-btn mt-btn-found" href="/helpdesk/found.html"><svg class="tk-li-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>Found by IT<span class="mt-arr" aria-hidden="true">→</span></a><a class="mt-btn" href="/helpdesk/metrics.html"><svg viewBox="0 0 20 20" aria-hidden="true"><rect class="b1" x="3" y="4" width="3" height="13" rx="1"/><rect class="b2" x="8.5" y="4" width="3" height="13" rx="1"/><rect class="b3" x="14" y="4" width="3" height="13" rx="1"/><polyline class="ln" points="4.5,10 10,6.5 15.5,2" pathLength="1"/><circle class="dt" cx="15.5" cy="2" r="1.8"/></svg>Metrics<span class="mt-arr" aria-hidden="true">→</span></a>` : ''}</div>`);
+// Phone: the header folds so the first ticket shows. The fire sits by the title; Bots, Found by IT, Metrics,
+// Queue/By facility and the sort go in a ··· menu; New ticket floats bottom right. Desktop is unchanged.
+const PHONE = matchMedia('(max-width: 640px)');
+document.body.classList.add('tk-home');
+function phonePlace() {
+  const ph = PHONE.matches, txt = document.getElementById('np-ph-text'), tools = document.getElementById('np-ph-tools');
+  const f = document.getElementById('fire-me'); if (f && txt && tools) (ph ? txt.insertBefore(f, document.getElementById('tk-more-w')) : tools.prepend(f));
+  const n = document.getElementById('tk-new'), bar = document.querySelector('.tk-bar'); if (n && bar) (ph ? document.body.append(n) : bar.append(n));
+  const q = document.getElementById('q'); if (q) q.placeholder = ph ? 'Search tickets' : 'Search all tickets: number, subject, person, facility';
+}
+function moreMenu() {
+  document.getElementById('tk-more-w')?.remove();
+  const txt = document.getElementById('np-ph-text'); if (!txt) return;
+  const links = [...document.querySelectorAll('.tk-links a')].map(a => { const c = a.cloneNode(true); c.className = 'tk-more-i'; c.setAttribute('role', 'menuitem'); c.querySelector('.mt-arr')?.remove(); return c.outerHTML; }).join('');
+  const w = document.createElement('span'); w.id = 'tk-more-w'; w.className = 'tk-more-w';
+  w.innerHTML = `<button type="button" class="tk-dots" id="tk-dots" aria-haspopup="true" aria-expanded="false" aria-label="More">···</button><div class="tk-more-m" id="tk-more-m" role="menu" hidden></div>`;
+  txt.append(w);
+  const m = w.querySelector('#tk-more-m'), b = w.querySelector('#tk-dots');
+  const fill = () => { const v = (document.querySelector('[data-tg="view"] .on') || {}).dataset?.v || 'queue';
+    m.innerHTML = `<button type="button" class="tk-more-i tk-more-focus" data-focus><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Focus: one at a time</button><hr>${links}${links ? '<hr>' : ''}<div class="tk-more-h">Group</div><div class="tk-more-seg">${[['queue', 'Queue'], ['fac', 'By facility']].map(([k, l]) => `<button type="button" data-view="${k}" class="${v === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="tk-more-h">Sort</div><button type="button" class="tk-more-i" data-sort>${npEsc((document.getElementById('tk-sort') || {}).textContent || 'Sort')}</button>`;
+    m.querySelectorAll('[data-view]').forEach(x => x.onclick = () => { document.querySelector(`[data-tg="view"] [data-v="${x.dataset.view}"]`)?.click(); fill(); });
+    m.querySelector('[data-sort]').onclick = () => { document.getElementById('tk-sort')?.click(); fill(); };
+    m.querySelector('[data-focus]').onclick = () => { m.hidden = true; startFocus(); }; };
+  b.onclick = e => { e.stopPropagation(); const open = m.hidden; if (open) fill(); m.hidden = !open; b.setAttribute('aria-expanded', String(open)); };
+  document.addEventListener('click', e => { if (!m.hidden && !e.target.closest('#tk-more-w')) { m.hidden = true; b.setAttribute('aria-expanded', 'false'); } });
+  m.onkeydown = e => { if (e.key === 'Escape') { m.hidden = true; b.focus(); } };
+}
+moreMenu();
+PHONE.addEventListener('change', () => { phonePlace(); drawVip(); });
+// On fire: your badge up top, and the big moment when you light up (checked on load and every 2 minutes)
+async function fireMe(force) {
+  const { techs, cfg, rows } = await npFireLoad(force), s = techs[NP_CONFIG.user.fullName];
+  document.getElementById('fire-me')?.remove();
+  if (s && s.streak) { const m = npFireMeter(s, cfg, { track: true });
+    const me_ = NP_CONFIG.user.fullName, day = new Date().toDateString(), today = (rows || []).filter(t => t.closed_by === me_ && t.first_closed_at && new Date(t.first_closed_at).toDateString() === day).length;
+    document.getElementById('np-ph-tools').insertAdjacentHTML('afterbegin', `<div id="fire-me">${m}<em class="tk-fire-lbl">${s.lit ? 'in a row' : s.streak + ' in a row'}${today ? ` · ${today} today` : ''}</em></div>`); phonePlace();
+    if (s.lit) setTimeout(() => npFireBurst(s, cfg), /ignite/.test(m) ? 1100 : 0); }
+}
+fireMe(); setInterval(() => !document.hidden && fireMe(true), 120e3);
+// SLA targets, in business hours (set in Settings; default Mon-Fri 8-5, local time). Resolution = 5 workdays.
+const DAYH = () => NP_HOURS.end - NP_HOURS.start;
+const SLA = { response: 2, get resolution() { return 5 * DAYH(); } };
+const P = new URLSearchParams(location.search);
+// Opened inside another page (Overview): only the ticket sheet shows, as on Tickets, and the list never loads (fast). The page around it hears 'ready' and 'closed'.
+const EMBED = P.get('embed') === '1' && window.parent !== window;
+const npEmbedSay = what => { if (EMBED) parent.postMessage({ np: 'ticket-' + what }, location.origin); };
+if (EMBED) { document.documentElement.classList.add('np-embed'); document.body.classList.add('np-embed', 'tk-noscroll');
+  document.body.appendChild(document.getElementById('sheet')); }
+let fac = P.get('f') || '';
+const FS_LINK = id => `http://freescout.nahc.com/conversation/${id}`;
+// Customer avatar: initials for now (photos later). Hue comes from the name, so a person keeps their color.
+const avatar = t => { const n = String(t.customer_name || t.customer_email || '?').trim(), parts = n.split('@')[0].split(/[\s._-]+/).filter(Boolean);
+  const ini = ((parts[0] || '?')[0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+  let h = 0; for (const c of n.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `<span class="tk-av" style="--h:${h}" aria-hidden="true">${npEsc(ini)}</span>`; };
+const ST = { active: 'Active', pending: 'Pending', closed: 'Closed' };
+const MODK = /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘' : 'Ctrl';   // the team is mostly on Windows
+const ST_ALL = { ...ST, spam: 'Spam' };
+let facs = [];
+const facName = id => id === 'none' ? 'No facility' : ((facs.find(f => f.id === id) || {}).name || 'Facility ' + id).replace(/\s+(Post[- ]Acute.*|Health Care.*|Care Center|Convalescent.*|Rehabilitation|Rehab)$/i, '');
+let sb = null, me = '', users = [], rows = new Map(), acts = new Map(), openId = null, confirmReply = false, heart = null, work = {}, picking = false, cursor = null;   // cursor: the list's highlighted ticket (keys j/k)
+// Photos waiting to go with the next note, reply or new ticket. Shrunk on the phone, parked in Storage, attached by the relay.
+// VIPs (owner only): people whose asks shouldn't get lost. Their open tickets, mine or unassigned, sit in a strip above the list.
+let VIP = new Set(), vipRows = [], vipOpen = '', vipShow = false;
+let compMode = 'reply', compFor = null;   // the composer's tab, kept per open ticket across redraws
+const isVip = t => VIP.has(String(t.customer_email || '').toLowerCase());
+// Fast lane: tickets the requester marked urgent, and the executive list (Settings). Worked beside the line, so they
+// sit on top while they wait on us; nobody else's place in line moves.
+let EXEC = new Set();
+const isExec = t => EXEC.has(String(t.customer_email || '').toLowerCase());
+const isFast = t => !!t.urgent_at || isExec(t);
+async function loadExec() { const v = await npStoreGet('exec'); EXEC = new Set(((v && v.emails) || []).map(x => String(x).toLowerCase())); }
+async function loadVip() {
+  if (!npCan(NP_OWNER)) return;
+  const v = await npStoreGet('vip'); VIP = new Set((((v && v.lists) || {})[me] || []).map(x => String(x).toLowerCase()));
+  if (!VIP.size) { vipRows = []; return drawVip(); }
+  const { data } = await sb.from('tickets').select('id,number,subject,status,customer_name,customer_email,assignee_id,last_activity_at,created_at').in('status', ['active', 'pending']).in('customer_email', [...VIP]).order('last_activity_at', { ascending: false }).limit(200);
+  vipRows = data || []; drawVip();
+}
+async function setVip(email, on) {
+  const v = (await npStoreGet('vip')) || {}, lists = { ...(v.lists || {}) }, mine = new Set(lists[me] || []), e = String(email || '').toLowerCase();
+  on ? mine.add(e) : mine.delete(e); lists[me] = [...mine];
+  if (!(await npStorePut('vip', { lists }))) return alert("Couldn't save that. Try again.");
+  await loadVip(); draw();
+}
+function drawVip() {
+  const el = document.getElementById('vip'); if (!el) return;
+  if (!npCan(NP_OWNER) || !VIP.size) { el.hidden = true; return; }
+  const mine = myId(), waiting = vipRows.filter(t => !t.assignee_id || t.assignee_id === mine), by = new Map();
+  waiting.forEach(t => { const k = String(t.customer_email).toLowerCase(); by.set(k, [...(by.get(k) || []), t]); });
+  if (vipOpen && !by.has(vipOpen)) vipOpen = '';
+  const first = t => String(t.customer_name || t.customer_email).split(/[\s@]/)[0];
+  el.hidden = false;
+  if (PHONE.matches && by.size && !vipShow && !vipOpen) {
+    el.innerHTML = `<button type="button" class="tk-vip-one" id="tk-vip-one">★ ${waiting.length} waiting on you <span>Show ›</span></button>`;
+    el.querySelector('#tk-vip-one').onclick = () => { vipShow = true; drawVip(); }; return;
+  }
+  el.innerHTML = by.size
+    ? `<span class="tk-vip-l"${npTipAttr('Open tickets from your VIPs that are yours or unassigned. Star someone in a ticket to add them.')}>★ Waiting on you</span>${[...by].map(([k, l]) => `<button type="button" class="${vipOpen === k ? 'on' : ''}" data-vip="${npEsc(k)}">${npEsc(first(l[0]))} <b>${l.length}</b></button>`).join('')}
+`
+    : `<span class="tk-vip-l">★ Nothing waiting from your VIPs</span>`;
+  if (PHONE.matches && vipShow && by.size) { el.insertAdjacentHTML('beforeend', '<button type="button" class="tk-vip-hide" id="tk-vip-hide">Hide</button>'); el.querySelector('#tk-vip-hide').onclick = () => { vipShow = false; vipOpen = ''; drawVip(); draw(); }; }
+  // A VIP chip filters the ticket list to that person's waiting tickets; click it again (or Clear) to go back
+  el.querySelectorAll('[data-vip]').forEach(b => b.onclick = () => { vipOpen = vipOpen === b.dataset.vip ? '' : b.dataset.vip; drawVip(); draw(); });
+}
+let shots = [], newAct = null, people = null, follow = null, found = {}, NR = { ids: {}, rules: [] }, ordersBy = new Map();
+const isNR = t => npNoReply(t, NR);
+const isFyi = t => npFyi(t, NR);
+const fyiWhy = t => { const o = (t.threads || []).filter(h => h.type === 'customer').sort((a, b) => new Date(a.at) - new Date(b.at))[0], list = o ? [...(o.to || []), ...(o.cc || [])].filter(e => /^(everyone|all|staff)/i.test(e)) : [];
+  return list.length ? `It reached IT through ${list[0]}; nobody wrote to IT directly.` : 'Nobody wrote to IT directly: it@ wasn\'t in To or CC.'; };
+// Tickets waiting on an equipment order look like a shipping box and link to the order
+const orderOf = t => ordersBy.get(t.id);
+async function loadOrders() {
+  const { data } = await sb.from('orders').select('id,ticket_id,stage,stage_at').not('ticket_id', 'is', null).neq('stage', 'cancelled').order('created_at');
+  ordersBy = new Map((data || []).map(o => [o.ticket_id, o]));
+}
+// Offboarding tickets wear a badge and link to their people on /offboarding/
+let offBy = new Map();
+const offOf = t => offBy.get(t.id);
+async function loadOffs() {
+  const { data } = await sb.from('offboards').select('id,ticket_id,status,kind,name,email,last_day,facility,checks,receipt_sent_at').not('ticket_id', 'is', null).neq('status', 'cancelled').order('id', { ascending: false });
+  offBy = new Map(); (data || []).reverse().forEach(r => { const x = offBy.get(r.ticket_id) || { n: 0, done: 0, on: false, recs: [] }; if (r.kind !== 'on') x.recs.push(r); x.n++; if (r.status === 'done') x.done++; if (r.kind === 'on') x.on = true; offBy.set(r.ticket_id, x); });
+}
+// Workflows: a checklist on the ticket (Legal hold first). Each tick keeps who and when, and posts a note as that person.
+let FLOWS = NP_FLOWS_DEFAULT, flowBy = new Map();
+const flowsOf = t => flowBy.get(t.id) || [];
+const flowCfg = k => FLOWS.find(f => f.key === k) || { key: k, name: k, steps: [] };
+const flowIcon = f => npSvg(f.icon || (f.key === 'legal' ? 'scale' : 'flow'));
+async function loadFlows() {
+  const { data } = await sb.from('ticket_flows').select('*').neq('status', 'cancelled').order('created_at');
+  flowBy = new Map(); (data || []).forEach(r => flowBy.set(r.ticket_id, [...(flowBy.get(r.ticket_id) || []), r]));
+}
+const flowDone = r => (r.steps || []).filter(x => x.done_at).length;
+const flowDay = iso => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+// Start one: copy the steps from Settings, set the ticket type, note it in FreeScout
+async function startFlow(t, key) {
+  const f = flowCfg(key), at = new Date().toISOString();
+  const steps = (f.steps || []).filter(x => x.label).map((x, i) => ({ key: x.key || 's' + i, label: x.label, days: +x.days || null, owner: x.owner || null, due: x.days ? npAddWorkdays(at, x.days).toISOString().slice(0, 10) : null, done_at: null, done_by: null, done_name: null }));
+  const { error } = await sb.from('ticket_flows').insert({ ticket_id: t.id, flow: f.key, name: f.name, steps });
+  if (error) return npAsk({ title: 'Not started', text: /duplicate|unique/i.test(error.message) ? `This ticket already has a ${f.name}.` : error.message, buttons: [['', 'OK', 1]] });
+  if (f.type && t.work_in !== f.type) { t.work_in = f.type; t.work_by = 'tech'; rows.set(t.id, t); queue(t, 'type', { value: f.type }); }
+  queue(t, 'note', { body: `${f.name} started in Northpoint: ${steps.map(x => x.label).join(', ')}.` });
+  await loadFlows(); draw(); drawSheet(rows.get(t.id) || t);
+}
+// Tick or untick a step. Reads the row fresh first, so two people ticking at once don't undo each other.
+async function tickFlow(t, id, i) {
+  const { data: r } = await sb.from('ticket_flows').select('*').eq('id', id).maybeSingle(); if (!r) return;
+  const steps = r.steps.map(x => ({ ...x })), x = steps[i]; if (!x) return;
+  const name = NP_CONFIG.user.fullName || me;
+  let credit = null;
+  if (x.done_at) {
+    // Credit someone else: only for a step you ticked (the owner can fix any). Who clicked stays on record and the ticket gets a note.
+    const mine = String(x.done_by || '').toLowerCase() === me || npCan(NP_OWNER);
+    const a = await npAsk({ title: x.label, text: `${x.marked_name ? `Done by ${x.done_name}, marked by ${x.marked_name}` : `Ticked by ${x.done_name || x.done_by}`}, ${flowDay(x.done_at)}.`, buttons: [['', 'Keep it'], ...(mine ? [['who', 'Someone else did it']] : []), ['go', 'Untick', 1]] });
+    if (a.pick === 'who') {
+      const w = await npAsk({ title: 'Who did it?', text: 'Their name goes on the step. You stay on record as the one who ticked it, and the ticket gets a note.', input: 'Name, like Geremia Doan', buttons: [['', 'Cancel'], ['go', 'Give them credit', 1]] });
+      if (w.pick !== 'go' || !w.value) return;
+      credit = w.value.slice(0, 80); Object.assign(x, { done_name: credit, marked_by: me, marked_name: name });
+    } else if (a.pick === 'go') Object.assign(x, { done_at: null, done_by: null, done_name: null, marked_by: null, marked_name: null });
+    else return;
+  } else Object.assign(x, { done_at: new Date().toISOString(), done_by: me, done_name: name });
+  const { error } = await sb.from('ticket_flows').update({ steps }).eq('id', id);
+  if (error) return npAsk({ title: 'Not saved', text: error.message, buttons: [['', 'OK', 1]] });
+  const n = steps.filter(s => s.done_at).length;
+  queue(t, 'note', { body: credit ? `${r.name}: ${x.label} was done by ${credit} (ticked by ${name}).` : x.done_at ? `${r.name}: ${x.label}. Done (${n} of ${steps.length}).` : `${r.name}: ${x.label} unticked (${n} of ${steps.length}).` });
+  await loadFlows(); draw(); drawSheet(rows.get(t.id) || t);
+}
+function flowBox(t, r) {
+  const f = flowCfg(r.flow), n = flowDone(r), today = new Date().toISOString().slice(0, 10), next = (r.steps || []).find(x => !x.done_at);
+  return `<div class="tk-flowbox th-mat th-${r.flow === 'legal' ? 'legal' : 'net'}${r.status === 'done' ? ' done' : ''}" data-flow="${r.id}">
+    <div class="tk-fl-top"><span class="tk-fl-mark" aria-hidden="true">${flowIcon(f)}</span><b>${npEsc(r.name)}</b><span>${n} of ${r.steps.length} done${r.status === 'done' ? ' · finished ' + flowDay(r.done_at) : ''}</span>${r.flow === 'legal' ? `<a href="/legal/"${npTipAttr('Every legal hold, open and finished')}>All legal holds →</a>` : ''}</div>
+    <div class="tk-fl-bar" aria-hidden="true"><i style="width:${r.steps.length ? n / r.steps.length * 100 : 0}%"></i></div>
+    <ol class="tk-fl-steps">${r.steps.map((x, i) => { const late = !x.done_at && x.due && x.due < today;
+      return `<li><button type="button" class="tk-fl-ck ${x.done_at ? 'on' : ''}${x === next ? ' next' : ''}${late ? ' late' : ''}" data-fck="${r.id}:${i}" aria-pressed="${!!x.done_at}"${npTipAttr(x.done_at ? `${x.marked_name ? `Done by ${x.done_name}, ticked by ${x.marked_name}` : `Ticked by ${x.done_name || x.done_by}`}, ${flowDay(x.done_at)}. Click to untick or credit someone else.` : `Tick when it's done. It records you and posts a note to the ticket.`)}><i aria-hidden="true"></i><span>${npEsc(x.label)}</span><small>${x.done_at ? npEsc(String(x.done_name || x.done_by).split(/[\s@]/)[0]) + ' · ' + flowDay(x.done_at) : x.due ? (late ? 'late · was due ' : 'by ') + flowDay(x.due + 'T12:00') : ''}${!x.done_at && x.owner ? ' · ' + npEsc(x.owner.split('@')[0]) : ''}</small></button></li>`; }).join('')}</ol>
+    <div class="tk-fl-foot"><label${npTipAttr('A hard date this has to beat, like the day Vault deletes the export.')}>Deadline <input type="date" class="pol-in" data-fdl="${r.id}" value="${npEsc(r.deadline || '')}"></label>${r.deadline ? `<span class="tk-fl-dl${r.deadline < today ? ' late' : ''}">${(d => d < 0 ? Math.abs(d) + ' days past' : d === 0 ? 'today' : d + (d === 1 ? ' day' : ' days') + ' left')(Math.round((new Date(r.deadline + 'T12:00') - new Date(today + 'T12:00')) / 864e5))}</span>` : ''}<button type="button" class="tk-fl-stop" data-fstop="${r.id}">Remove workflow</button></div>
+  </div>`;
+}
+const isFound = t => !!found[t.id];
+// The theme a ticket wears in the list: its workflow (people, equipment, legal, project), else Network for network tickets
+const themeOf = t => offOf(t) ? 'people' : orderOf(t) ? 'kraft' : flowsOf(t).some(r => r.flow === 'legal') ? 'legal' : linked(t).length ? 'proj' : t.work_in === 'net' ? 'net' : '';
+let reqEdit = null, newFound = false;
+// Open Work items keep ticket numbers as text: "#31500, #31502". One project can hold many tickets.
+const tnums = v => (String(v || '').match(/\d+/g) || []);
+const linked = t => Object.entries(work).filter(([, x]) => tnums(x.ticket).includes(String(t.number)));
+let qSt = '';   // while searching: show only this status ('' = all)
+let who = localStorage.getItem('np-tk-who') || 'inbox', status = 'active';   // first visit: the Inbox, the daily finish line
+// A link can pick the view: ?who=mine&st=closed, plus y= for Overview's Yours numbers (open, wait, week, thanks)
+let yours = ['open', 'wait', 'week', 'thanks'].includes(P.get('y')) ? P.get('y') : '';
+if (['inbox', 'mine', 'none', 'all'].includes(P.get('who'))) { who = P.get('who'); try { localStorage.setItem('np-tk-who', who); } catch {} }
+if (['active', 'pending', 'closed'].includes(P.get('st')) && who !== 'inbox') status = P.get('st');
+if (P.has('who') || P.has('st') || P.has('y')) history.replaceState(null, '', location.pathname + location.hash);
+const YOURS = { open: 'Yours, Active and Pending', wait: 'Yours, waiting on you', week: 'Yours, closed since Monday', thanks: 'Thank-yous this week' };
+const yMon = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; };
+const yKeep = t => yours === 'open' ? t.status === 'active' || t.status === 'pending' : yours === 'wait' ? needsUs(t)
+  : yours === 'week' ? t.status === 'closed' && t.closed_at && new Date(t.closed_at) >= yMon() : yours === 'thanks' ? t.status === 'closed' && t.closed_at && new Date(t.closed_at) >= yMon() && +t.rating >= 4 : true;
+setTimeout(viewToggle);   // always starts on Active: a link to open tickets should never land on Closed
+npHeaderToggle({ id: 'who', label: 'Whose', options: [{ value: 'inbox', label: 'Inbox' }, { value: 'mine', label: 'Mine' }, { value: 'none', label: 'Unassigned' }, { value: 'all', label: 'All' }], value: who, store: 'np-tk-who', onChange: v => { who = v; yours = ''; endSearch(); inboxMode(); draw(); } });
+const endSearch = () => { const q = document.getElementById('q'); if (q) q.value = ''; };   // picking a view, status or type means done searching
+// Inbox: the team's shared list of active tickets where the requester has the latest word. A reply or a note from IT
+// (a plan, next steps) takes it out; their next message brings it back. Everyone sees the same inbox.
+const needsUs = t => t.status === 'active' && !isFyi(t) && !!t.last_customer_at && new Date(t.last_customer_at) >= new Date(t.last_activity_at || t.created_at) - 2000;
+function inboxMode() {
+  const on = who === 'inbox', seg = document.getElementById('stseg');
+  if (seg) seg.style.display = on ? 'none' : '';
+  if (on && status !== 'active') { status = 'active'; drawFollow(); draw(); }
+}
+// Status: quiet words beside the search. Active and Pending carry counts for the view you're on; Closed is only for browsing (search finds closed ones).
+function drawStSeg(n = {}, searching = false) {
+  const seg = document.getElementById('stseg');
+  document.getElementById('lane').className = 'tk-lane st-' + status;
+  const html = Object.entries(ST).map(([k, l]) => `<button type="button" data-st="${k}" class="st-${k}${(searching ? qSt : status) === k ? ' on' : ''}" aria-pressed="${(searching ? qSt : status) === k}">${l}${n[k] != null ? ` <small>${n[k]}</small>` : ''}</button>`).join('');
+  if (seg.dataset.html === html) return;   // redraws happen all the time: keep keyboard focus where it is
+  const had = seg.contains(document.activeElement) ? document.activeElement.dataset.st : '';
+  seg.dataset.html = html; seg.innerHTML = html;
+  seg.querySelectorAll('button').forEach(b => b.onclick = () => {
+    if (document.getElementById('q').value.trim()) { qSt = qSt === b.dataset.st ? '' : b.dataset.st; shown = 100; return draw(); }   // searching: narrow it, tap again for all
+    status = b.dataset.st; yours = ''; endSearch(); if (status === 'closed') loadClosed(); drawFollow(); draw(); });
+  if (had) seg.querySelector(`[data-st="${had}"]`)?.focus();
+}
+setTimeout(() => inboxMode(), 0);
+const ago = iso => { if (!iso) return ''; const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd'; };
+const myId = () => (users.find(u => u.email === me) || {}).id;
+const loc = l => { const p = String(l || '').split(' - '); return p.length > 1 ? p[1] : String(l || ''); };   // "43 - Woodcrest - 8133 Magnolia Ave - TJ" -> Woodcrest
+const LIST = 'id,number,subject,status,customer_name,customer_email,assignee_id,assignee_name,first_response_by,closed_by,location,thread_count,preview,created_at,updated_at,first_response_at,closed_at,last_activity_at,req_type,ai_type,work_in,first_closed_at,reopened,tech_opened,paused,rating,rating_tags,rating_note,rating_face,rating_phone,rating_history,last_customer_at,work_by,fyi,urgent_at,urgent_why';
+// Batches: group tickets by the program you have to open, so the work gets done in one sitting
+const BATCH = NP_TYPES;
+const BNAME = Object.fromEntries(BATCH.map(b => [b[0], b[1]]));
+const typeOf = t => t.req_type || t.ai_type || '';
+let batch = P.get('b') || localStorage.getItem('np-tk-batch') || '';
+let filtOpen = false, shown = 100;
+document.addEventListener('click', e => { if (filtOpen && !e.target.closest('.tk-filt')) { filtOpen = false; draw(); } });
+document.addEventListener('keydown', e => { if (filtOpen && e.key === 'Escape') { filtOpen = false; draw(); } });
+const facOf = t => { const m = String(t.location || '').match(/^\s*(\d+)/); return m ? String(+m[1]) : ''; };
+// Business time between two moments, in the hours set in Settings
+const biz = (a, b) => npBizMin(a, b) * 60000;
+// Business time minus Pending stretches (waiting on the customer doesn't count against IT)
+const bizNet = (t, a, b) => Math.max(0, biz(a, b) - (t.paused || []).reduce((n, [ps, pe]) => {
+  const lo = Math.max(+new Date(ps), +new Date(a)), hi = Math.min(+new Date(pe || Date.now()), +new Date(b));
+  return hi > lo ? n + biz(lo, hi) : n; }, 0));
+const isPaused = t => t.status === 'pending';
+const dur = ms => { const m = Math.round(ms / 60000); return m < 60 ? m + 'm' : m < DAYH() * 60 ? Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : '') : (x => x + (x === 1 ? ' workday' : ' workdays'))(Math.round(m / (DAYH() * 6)) / 10); };
+// One bar: elapsed business time against the target. Running bars shimmer; finished ones hold their color.
+const clock = ms => { const t = Math.floor(ms / 1000), h = Math.floor(t / 3600); return (h ? h + ':' : '') + String(Math.floor(t / 60) % 60).padStart(h ? 2 : 1, '0') + ':' + String(t % 60).padStart(2, '0'); };
+// One clock's state: elapsed business time vs target, minus Pending
+function clockOf(t, which) {
+  const done = which === 'response' ? t.first_response_at : t.closed_at, targetH = which === 'resolution' && isFound(t) ? NP_FOUND_DAYS * DAYH() : SLA[which];
+  const el = bizNet(t, t.created_at, done || Date.now()), r = el / (targetH * 3600e3);
+  return { done, el, r, targetH, tone: r < .5 ? 'ok' : r < .85 ? 'warn' : 'late', met: !!done && r <= 1, paused: !done && isPaused(t) };
+}
+// ── Stars: three boxes per ticket, filled as they're earned (Overcooked-style). Hours are business hours. ──
+// Reply: 3 within 30 min, 2 within 2 h, 1 later. Fix: 3 within 1 workday, 2 within 5, 1 later; locks at the first close.
+// Reaction: from the customer's quick survey after close. Trophy: every box full and no reopen.
+const STARS = { reply: [0.5, 2], get fix() { return [DAYH(), 5 * DAYH()]; } };
+const FACES = ['', 'Bad', 'Not good', 'Okay', 'Good', 'Great'];
+// Inside business hours? Clocks only move then.
+const inBiz = (d = new Date()) => NP_HOURS.days.includes(d.getDay()) && d.getHours() >= NP_HOURS.start && d.getHours() < NP_HOURS.end;
+// When the clocks start again: "8 AM" for the next workday morning, "Mon 8 AM" across a weekend
+const bizNext = (d = new Date()) => { const H = NP_HOURS, n = new Date(d), t = (H.start % 12 || 12) + (H.start < 12 ? ' AM' : ' PM');
+  if (n.getHours() >= H.start) n.setDate(n.getDate() + 1);
+  let skip = 0; while (!H.days.includes(n.getDay()) && skip < 7) { n.setDate(n.getDate() + 1); skip++; }
+  return (skip ? n.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' : '') + t; };
+const grade = (h, [a, b]) => h <= a ? 3 : h <= b ? 2 : 1;
+function stars(t) {
+  const r = t.tech_opened || isNR(t) ? null : t.first_response_at ? grade(bizNet(t, t.created_at, t.first_response_at) / 3600e3, STARS.reply) : 0;
+  const fAt = t.first_closed_at || t.closed_at;
+  const f = fAt ? grade(bizNet(t, t.created_at, fAt) / 3600e3, isFound(t) ? [5 * DAYH(), NP_FOUND_DAYS * DAYH()] : STARS.fix) : 0;
+  const rate = t.rating ? (t.rating >= 4 ? 3 : t.rating === 3 ? 2 : 1) : 0;   // their 5 faces -> 3 stars
+  return { r, f, rate, trophy: (r === null || r === 3) && f === 3 && !t.reopened && rate > 0 };   // fast both ways, never reopened, and the customer said something (good or bad)
+}
+const STAR = on => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/></svg>`;
+const TIPS = { Response: 'Response. 3 stars within 30 business minutes, 2 within 2 hours, 1 after that.', Resolution: 'Resolution. 3 stars within 1 workday, 2 within 5 workdays, 1 after that. Locks at the first close.', Reaction: "The customer's reaction after close: 3 stars good, 2 okay, 1 poor." };
+// Small icons for the ticket's action pills
+const TI = Object.fromEntries(Object.entries({
+  spam: '<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>',
+  bots: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01"/>',
+  found: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  noreply: '<path d="M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4 19.5l1.3-4.6A7.5 7.5 0 1 1 20 11.5z"/><path d="M8.5 8l7 7"/>',
+  split: '<path d="M6 4v5a4 4 0 0 0 4 4h8M14 9l4 4-4 4"/>',
+  proj: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 11.5v5M9.5 14h5"/>',
+}).map(([k, d]) => [k, `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`]));
+// Who can be assigned: real techs. Not deleted FreeScout accounts (their email ends _deletedYYYY…), the workflow bot, or the shared admin login.
+const assignable = u => u && !/_deleted\d/.test(u.email || '') && !/^(fsworkflow@|support@nahci\.com$)/.test(u.email || '');
+const lastStars = new Map();   // ticket id -> stars last drawn, so newly earned ones pop once
+// When a star was earned. Redraws (the live clock redraws every second) carry on from where the animation is,
+// using a negative delay, so it plays once, in the list and the open ticket alike.
+const popAt = new Map(), POP_MS = 3200;
+const popAge = key => { const a = popAt.get(key); return a != null && Date.now() - a < POP_MS ? Date.now() - a : null; };
+// What each box says on hover: where it landed, and what earns the next star. Short.
+function boxTip(t, label, n) {
+  if (label === 'Response') {
+    if (n === null) return 'You opened this one, so there is no response clock.';
+    if (!t.first_response_at) return 'Reply within 30 business minutes for 3 stars.';
+    const d = dur(bizNet(t, t.created_at, t.first_response_at)) + (t.first_response_by ? ` by ${String(t.first_response_by).split(' ')[0]}` : '');
+    return n === 3 ? `Great: replied in ${d}, inside 30 minutes.` : n === 2 ? `Replied in ${d}. Under 30 minutes earns 3.` : `Replied in ${d}. Under 2 hours earns 2, under 30 minutes earns 3.`;
+  }
+  if (label === 'Resolution') {
+    const at = t.first_closed_at || t.closed_at, again = t.reopened ? ' It was reopened after, so no trophy. Use New issue when it is a different problem.' : '';
+    if (isFound(t)) { const F = NP_FOUND_DAYS;
+      if (!at) return `Found by IT: close within 5 workdays for 3 stars, within ${F} for 2.`;
+      const d = dur(bizNet(t, t.created_at, at));
+      return (n === 3 ? `Closed in ${d}, inside 5 workdays.` : n === 2 ? `Closed in ${d}. Within 5 workdays earns 3.` : `Closed in ${d}. Within ${F} workdays earns 2.`) + again; }
+    if (!at) return 'Close within 1 workday for 3 stars.';
+    const d = dur(bizNet(t, t.created_at, at));
+    return (n === 3 ? `Great: closed in ${d}, inside 1 workday.` : n === 2 ? `Closed in ${d}. Within 1 workday earns 3.` : `Closed in ${d}. Within 5 workdays earns 2, within 1 workday earns 3.`) + again;
+  }
+  if (t.rating) return `${t.rating_face || ''} ${FACES[t.rating]}${t.rating_tags && t.rating_tags.length ? ': ' + t.rating_tags.join(', ') : ''}${t.rating_note ? `. "${t.rating_note}"` : ''}`.trim();
+  return t.status === 'closed' ? 'No reaction yet. The trophy needs one, good or bad.' : 'The customer reacts after it closes.';
+}
+function box(n, label, age, t) {
+  const pop = age != null;
+  const tip = t ? boxTip(t, label, n) : TIPS[label];
+  return `<span class="tk-bx ${n > 0 ? 'got' : ''}"${npTipAttr(tip)}><span class="tk-sq ${pop ? 'pop' : ''}">${n === null ? '<i class="tk-na">–</i>' : `<span class="tk-st">${[1, 2, 3].map(k => `<i class="${n >= k ? 'f' : ''}" style="--d:${k * 280 - (age || 0)}ms">${STAR()}</i>`).join('')}</span>`}</span><small>${label}</small></span>`;
+}
+// The next star line still in reach: [hours, stars it keeps]. Past the last line, null.
+function nextStar(t, which, elH) {
+  const L = which === 'response' ? STARS.reply : isFound(t) ? [5 * DAYH(), NP_FOUND_DAYS * DAYH()] : STARS.fix;
+  return elH < L[0] ? [L[0], 3] : elH < L[1] ? [L[1], 2] : null;
+}
+// Time left, readable at a glance: seconds only in the last hour while the clock runs; workdays past a day
+const leftTxt = (ms, tick) => tick && ms < 3600e3 ? clock(ms) : dur(ms);
+function clk(t, which, live) {
+  if (which === 'response' && isNR(t)) return `<span class="tk-clk paused done tk-nr"${npTipAttr('No reply needed: nobody is waiting on an answer, so there is no Response clock. Resolution still counts.')}><span class="tk-clk-t"><span>Response</span><b>no reply needed</b></span><span class="tk-clk-b"><i style="width:0"></i></span></span>`;
+  const k = clockOf(t, which), label = which === 'response' ? 'Response' : 'Resolution';
+  const off = !k.done && !k.paused && !inBiz();
+  // Running: the bar counts down to the next star, not the outer target, so the best star never slips by unseen
+  const ns = !k.done && !k.paused ? nextStar(t, which, k.el / 3600e3) : null;
+  if (ns) { k.targetH = ns[0]; k.r = k.el / (ns[0] * 3600e3); k.tone = k.r < .5 ? 'ok' : k.r < .85 ? 'warn' : 'late'; }
+  const left = k.targetH * 3600e3 - k.el;
+  const txt = k.paused ? 'paused' : k.done ? `${k.r > 1 ? 'took' : 'in'} ${dur(k.el)}` : ns ? `${leftTxt(left, live && !off)} for ${ns[1]} stars` : `1 star from here`;
+  if (!k.done && !k.paused && !ns) { k.r = 1; k.tone = 'late'; }
+  return `<span class="tk-clk ${k.paused ? 'paused' : k.tone} ${k.done ? 'done' : k.paused || off ? '' : 'run'}" title="${label} ${npEsc(txt)} (business hours${k.paused ? ', paused while Pending' : off ? ': paused until ' + bizNext() : ''})"><span class="tk-clk-t"><span>${label}${which === 'resolution' && t.reopened ? ' · reopened' : ''}</span><b>${npEsc(txt)}</b></span><span class="tk-clk-b"><i style="width:${Math.min(k.r, 1) * 100}%"></i></span></span>`;
+}
+function tray(t, live) {
+  if (!t.created_at || (t.status === 'closed' && !t.closed_at)) return '';
+  const s = stars(t), prev = lastStars.get(t.id);
+  lastStars.set(t.id, s);
+  ['r', 'f', 'rate'].forEach(k => { if (prev && (s[k] || 0) > (prev[k] || 0)) popAt.set(t.id + ':' + k, Date.now()); });
+  if (prev && s.trophy && !prev.trophy) popAt.set(t.id + ':trophy', Date.now());
+  const pop = k => popAge(t.id + ':' + k);
+  // Only the stars you have, plus the one you can win now. No rows of empty stars on a new ticket.
+  const phase = s.r === 0 && !t.first_response_at ? 'r' : t.status !== 'closed' ? 'f' : 'rate';
+  const show = k => !live || (s[k] || 0) > 0 || k === phase;   // the list keeps all three, so its columns line up
+  const off = live && t.status !== 'closed' && !isPaused(t) && !inBiz();
+  return `<span class="tk-tray ${s.trophy ? 'gold' : ''}"><span class="tk-clocks">${off ? `<span class="tk-clk-off">Paused till ${bizNext()}</span>` : ''}${clk(t, 'response', live)}${clk(t, 'resolution', live)}</span>`
+    + `<span class="tk-boxes">${show('r') ? box(s.r, 'Response', pop('r'), t) : ''}${show('f') ? box(s.f, 'Resolution', pop('f'), t) : ''}${show('rate') ? box(s.rate, 'Reaction', pop('rate'), t) : ''}</span></span>`;
+}
+const trophy = t => { if (!t.created_at) return ''; const s = stars(t), age = popAge(t.id + ':trophy');
+  if (s.trophy) return `<span class="tk-tro ${age != null ? 'pop' : ''}"${age != null ? ` style="animation-delay:${1200 - age}ms"` : ''}${npTipAttr('3 stars on Response and Resolution, never reopened, and the customer reacted.')}>🏆</span>`;
+  // Not yet: only the tech who holds it sees the outline and what's missing. Nobody else sees a miss.
+  if (!t.assignee_id || t.assignee_id !== myId()) return '';
+  const need = [s.r !== null && s.r !== 3 && (t.first_response_at ? 'missed 3 on Response' : '3 on Response'), s.f !== 3 && (t.first_closed_at || t.closed_at ? 'missed 3 on Resolution' : '3 on Resolution'), t.reopened && 'it was reopened', !s.rate && 'a customer reaction'].filter(Boolean);
+  const lost = need.some(x => /missed|reopened/.test(x));
+  return `<span class="tk-tro off ${lost ? 'lost' : ''}"${npTipAttr(lost ? 'No trophy on this one: ' + need.filter(x => /missed|reopened/.test(x)).join(', ') + '.' : 'Trophy still open. Needs ' + need.join(', ') + '.')}>${TROPHY}</span>`; };
+const TROPHY = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v3M8.5 20h7M10 17h4v3h-4z"/></svg>';
+
+// Oldest first / Newest first, remembered. Inbox counts age from the customer's last message (who has waited longest); other views from when the ticket was opened.
+const ORDER = () => { try { return localStorage.getItem('np-tk-order') || (who === 'inbox' ? 'old' : 'new'); } catch { return 'new'; } };
+const byOrder = (a, b) => { const old = ORDER() === 'old', key = t => who === 'inbox' ? t.last_customer_at || t.created_at : old ? t.created_at : t.last_activity_at || t.created_at;
+  const d = new Date(key(a)) - new Date(key(b)); return old ? d : -d; };
+function drawSort(searching) {
+  const b = document.getElementById('tk-sort'); if (!b) return; const old = ORDER() === 'old';
+  b.hidden = searching; b.innerHTML = `${old ? 'Oldest first' : 'Newest first'} <span aria-hidden="true">${old ? '↑' : '↓'}</span>`;
+  b.setAttribute('aria-label', `Sorted ${old ? 'oldest' : 'newest'} first. Switch to ${old ? 'newest' : 'oldest'} first.`);
+  b.onclick = () => { try { localStorage.setItem('np-tk-order', old ? 'new' : 'old'); } catch {} draw(); };
+}
+// ── Ticket health: the open queue by facility. One square per open ticket, colored by age; the line is 5, the target per facility.
+// Needs a look: active over 30 days, or no first reply after 2 business hours. Same data as the queue, so it stays live.
+let VIEW = (() => { try { return P.get('view') === 'fac' ? 'fac' : localStorage.getItem('np-tk-view') || 'queue'; } catch { return 'queue'; } })();
+function viewToggle() { npHeaderToggle({ id: 'view', label: 'View', options: [{ value: 'queue', label: 'Queue' }, { value: 'fac', label: 'By facility' }], value: VIEW, store: 'np-tk-view', onChange: v => { VIEW = v; draw(); } }); }
+function setView(v) { VIEW = v; try { localStorage.setItem('np-tk-view', v); } catch {} viewToggle(); draw(); }
+const hAge = t => (Date.now() - new Date(t.created_at)) / 864e5;
+const hAgeTxt = t => { const d = hAge(t); return d >= 1 ? Math.floor(d) + 'd' : Math.max(1, Math.round(d * 24)) + 'h'; };
+const hTone = t => t.status === 'pending' ? 'wait' : hAge(t) > 30 ? 'old' : hAge(t) > 7 ? 'mid' : 'new';
+const hNoReply = t => t.status === 'active' && !t.first_response_at && !t.tech_opened && !isNR(t) && bizNet(t, t.created_at, new Date().toISOString()) > 2 * 3600e3;
+function drawHealth() {
+  const el = document.getElementById('health');
+  const open = [...rows.values()].filter(t => (t.status === 'active' || t.status === 'pending') && !isFyi(t));
+  const by = new Map(); open.forEach(t => { const k = facOf(t) || 'none'; by.set(k, [...(by.get(k) || []), t]); });
+  const ids = [...new Set([...facs.map(f => String(f.id)), ...by.keys()])];
+  const fr = ids.map(id => { const l = (by.get(id) || []).sort((a, b) => new Date(a.created_at) - new Date(b.created_at)), old = l.filter(t => t.status === 'active' && hAge(t) > 30).length;
+    return { id, l, old, tone: old ? 'bad' : l.length > 5 ? 'warn' : 'ok' }; })
+    .filter(f => f.id !== 'none' || f.l.length)
+    .sort((a, b) => b.old - a.old || b.l.length - a.l.length || facName(a.id).localeCompare(facName(b.id)));
+  const over5 = fr.filter(f => f.id !== 'none' && f.l.length > 5).length, nFac = fr.filter(f => f.id !== 'none').length;
+  const old30 = open.filter(t => t.status === 'active' && hAge(t) > 30), noRep = open.filter(hNoReply);
+  const replied = open.filter(t => t.first_response_at && !t.tech_opened && !isNR(t)), fast = replied.filter(t => bizNet(t, t.created_at, t.first_response_at) <= 2 * 3600e3).length;
+  const pct = replied.length ? Math.round(fast / replied.length * 100) : null;
+  const look = [...new Map([...noRep.map(t => [t.id, [t, 'No first reply', 0]]), ...old30.map(t => [t.id, [t, 'Over 30 days', 1]])]).values()]
+    .sort((a, b) => a[2] - b[2] || hAge(b[0]) - hAge(a[0])).slice(0, 40);
+  const stat = (l, v, sub, tone = '') => `<div class="hh-st"><span>${l}</span><b class="${tone}">${v}</b><small>${sub}</small></div>`;
+  el.innerHTML = `<div class="hh-strip">${stat('Open', open.length, `across ${nFac} facilities`)}${stat('Over 5', over5, `of ${nFac} · target none`, over5 ? 'warn' : 'ok')}${stat('Over 30 days', old30.length, 'target none', old30.length ? 'bad' : 'ok')}${stat('No first reply', noRep.length, 'past 2 business hours', noRep.length ? 'bad' : 'ok')}${npMetrics() && pct != null ? stat('Reply under 2h', pct + '%', 'open tickets · target 90%', pct >= 90 ? 'ok' : 'warn') : ''}</div>
+    <div class="hh-cols"><section class="hh-card"><header><span>Backlog by facility</span><span class="hh-key"><i class="new"></i>under 7d<i class="mid"></i>7 to 30d<i class="old"></i>over 30d<i class="wait"></i>pending</span></header>
+      <div class="hh-rows">${fr.map(f => `<div class="hh-row"><button type="button" class="hh-fac" data-hfac="${npEsc(f.id)}"${npTipAttr('Show these in the queue')}><i class="hh-dot ${f.tone}"></i><b>${npEsc(facName(f.id))}</b>${f.id !== 'none' ? `<small>#${npEsc(f.id)}</small>` : ''}</button>
+        <span class="hh-n">${f.l.length}</span><span class="hh-lbl ${f.tone}">${f.old ? f.old + ' over 30d' : f.l.length > 5 ? 'over 5' : f.l.length ? 'ok' : 'clear'}</span>
+        <span class="hh-sq">${f.l.map(t => `<button type="button" class="${hTone(t)}" data-hopen="${t.id}" aria-label="#${t.number} ${npEsc(t.subject || '')}"${npTipAttr(`#${t.number} · ${hAgeTxt(t)} · ${t.subject || '(no subject)'}`)}></button>`).join('')}</span></div>`).join('')}</div>
+      <footer>One square per open ticket, oldest first. The line is 5, the target per facility.</footer></section>
+    <section class="hh-card"><header><span>Needs a look</span><span>${look.length}</span></header>
+      <div class="hh-look">${look.length ? look.map(([t, why, r]) => `<button type="button" class="hh-li" data-hopen="${t.id}"><i class="hh-dot ${r === 0 || hAge(t) > 30 ? 'bad' : 'warn'}"></i><b>${npEsc(t.subject || '(no subject)')}</b><span>${npEsc(facName(facOf(t) || 'none'))}</span><em>${hAgeTxt(t)}</em><strong>${why}</strong></button>`).join('') : '<p class="note hh-none">Nothing over 30 days, and every ticket has a first reply.</p>'}</div></section></div>`;
+  el.querySelectorAll('[data-hopen]').forEach(b => b.onclick = () => openTicket(+b.dataset.hopen));
+  el.querySelectorAll('[data-hfac]').forEach(b => b.onclick = () => { fac = b.dataset.hfac; setView('queue'); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+}
+let lastAt = -1;   // where j/k were, so a ticket that leaves the list (closed, pending) doesn't send you back to the top
+function draw() {
+  const hv = VIEW === 'fac', lane = document.getElementById('lane'), hEl = document.getElementById('health');
+  lane.hidden = hv; hEl.hidden = !hv; const wt = document.querySelector('[data-tg="who"]'); if (wt) wt.hidden = hv;
+  if (hv) return drawHealth();
+  const q = document.getElementById('q').value.toLowerCase().trim(), mine = myId();
+  drawSort(!!q);
+  const inFac = t => !fac || facOf(t) === (fac === 'none' ? '' : fac);
+  const view = [...rows.values()].filter(t => inFac(t) && (who === 'all' || (who === 'inbox' ? needsUs(t) : who === 'none' ? !t.assignee_id : t.assignee_id === mine)));
+  const base = view.filter(t => t.status === status), many = st => view.filter(t => t.status === st && !isFyi(t)).length;
+  if (q) loadClosed(); else qSt = '';
+  document.getElementById('stseg').style.display = who === 'inbox' && !q ? 'none' : '';   // the Inbox has no statuses, a search there does
+  // Search looks everywhere: any status, view or type
+  const hits = !q ? [] : [...rows.values()].filter(t => ST[t.status] && inFac(t) && [t.number, t.subject, t.customer_name, t.customer_email, t.location, t.assignee_name, typeOf(t), BNAME[t.work_in], t.preview].join(' ').toLowerCase().includes(q));
+  const nHit = st => hits.filter(t => t.status === st).length;
+  drawStSeg(q ? { active: nHit('active'), pending: nHit('pending'), ...(closedIn ? { closed: nHit('closed') } : {}) } : rows.size ? { active: many('active'), pending: many('pending') } : {}, !!q);
+  const counts = {}; base.forEach(t => { const k = isFyi(t) ? 'fyi' : t.work_in || 'unk'; counts[k] = (counts[k] || 0) + 1; });
+  if (batch && !counts[batch]) batch = '';
+  // Piles to clear stay out front (All, Likely done, FYI). Work types sit behind the filter, for batching; a picked one shows as a chip.
+  const types = BATCH.filter(([k]) => k !== 'done' && counts[k]), picked = types.find(([k]) => k === batch);
+  document.getElementById('batches').innerHTML = `<button type="button" data-b="" class="${batch || q ? '' : 'on'}">All <small>${base.length - (counts.fyi || 0)}</small></button>`
+    + (counts.done ? `<button type="button" data-b="done" class="${batch === 'done' ? 'on' : ''} tk-b-done" data-tip="${npEsc(BATCH.find(x => x[0] === 'done')[2])}">Likely done <small>${counts.done}</small></button>` : '')
+    + (counts.fyi ? `<button type="button" data-b="fyi" class="${batch === 'fyi' ? 'on' : ''} tk-b-fyi" data-tip="Emails IT was only on through a list, like everyoneall@. No Response clock. Open one to act on it or clear it.">FYI <small>${counts.fyi}</small></button>` : '')
+    + (picked ? `<button type="button" data-b="" class="on tk-b-picked" aria-label="Clear the ${npEsc(picked[1])} filter">${npEsc(picked[1])} <small>${counts[picked[0]]}</small> <span aria-hidden="true">×</span></button>` : '')
+    + (types.length ? `<span class="tk-filt"><button type="button" class="tk-filt-btn${picked ? ' on' : ''}" id="tk-filt" aria-haspopup="true" aria-expanded="${filtOpen}" aria-label="Filter by work type"${npTipAttr('Filter by work type, for batching')}><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg></button>${filtOpen ? `<span class="tk-filt-pop" role="menu">${types.map(([k, l, tip]) => `<button type="button" role="menuitem" data-b="${k}" class="${batch === k ? 'on' : ''}" data-tip="${npEsc(tip)}"><span>${npEsc(l)}</span><small>${counts[k]}</small></button>`).join('')}</span>` : ''}</span>` : '');
+  document.querySelectorAll('#batches [data-b]').forEach(b => b.onclick = () => { batch = b.dataset.b; filtOpen = false; endSearch(); try { localStorage.setItem('np-tk-batch', batch); } catch {} draw(); });
+  const fb = document.getElementById('tk-filt'); if (fb) fb.onclick = e => { e.stopPropagation(); filtOpen = !filtOpen; draw(); };
+  const rank = { active: 0, pending: 1, closed: 2 };
+  let all = (q ? hits.filter(t => !qSt || t.status === qSt) : base.filter(t => batch === 'fyi' ? isFyi(t) : !isFyi(t) && (!batch || (t.work_in || 'unk') === batch)))
+    .sort((a, b) => (q ? rank[a.status] - rank[b.status] : 0) || (needsUs(b) && isFast(b)) - (needsUs(a) && isFast(a))
+      || (q ? new Date(b.last_activity_at || b.created_at) - new Date(a.last_activity_at || a.created_at) : byOrder(a, b)));
+  const vipIds = vipOpen && !q ? new Set(vipRows.filter(t => String(t.customer_email).toLowerCase() === vipOpen && (!t.assignee_id || t.assignee_id === mine)).map(t => t.id)) : null;
+  if (vipIds) all = [...rows.values()].filter(t => vipIds.has(t.id)).sort((a, b) => new Date(b.last_activity_at || b.created_at) - new Date(a.last_activity_at || a.created_at));
+  else if (yours && !q) all = view.filter(t => yKeep(t) && !isFyi(t)).sort(byOrder);
+  const vis = q || status === 'closed' ? all.slice(0, shown) : all, waiting = (q || status === 'closed') && !closedIn;   // long lists come 100 at a time
+  document.getElementById('facchip').innerHTML = fac ? `<button type="button" class="tk-chip" id="facx">${npEsc(facName(fac))} ×</button>` : '';
+  if (fac) document.getElementById('facx').onclick = () => { fac = ''; history.replaceState(null, '', location.pathname); draw(); };
+  // A search is on: a quiet line says so, and the box keeps a soft ring, so a short list never looks like the whole board
+  const qEl = document.getElementById('q'); qEl.classList.toggle('tk-q-on', !!q);
+  const vipName = vipIds ? String((vipRows.find(t => String(t.customer_email).toLowerCase() === vipOpen) || {}).customer_name || vipOpen).split(/[\s@]/)[0] : '';
+  const qLine = vipIds ? `<p class="tk-qline">★ ${all.length} from ${npEsc(vipName)} waiting on you <button type="button" id="tk-vipx">Clear</button></p>` : yours && !q ? `<p class="tk-qline">${all.length} · ${YOURS[yours]} <button type="button" id="tk-yx">Clear</button></p>` : q ? `<p class="tk-qline">${all.length} ${all.length === 1 ? 'match' : 'matches'} in ${qSt ? ST[qSt].toLowerCase() : 'all'} tickets${waiting ? ', still checking closed ones,' : ''} for “${npEsc(document.getElementById('q').value.trim())}” <button type="button" id="tk-qx">Clear</button></p>` : '';
+  document.getElementById('list').innerHTML = qLine + (vis.length ? vis.map(t => `<button type="button" class="tk-row${themeOf(t) ? ' th-' + themeOf(t) : ''}${unread(t) ? ' unread' : ''}" data-id="${t.id}">${themeOf(t) ? `<i class="th-rwash th-mat th-${themeOf(t)}" aria-hidden="true"></i>` : ''}
+      <span class="tk-top">${unread(t) ? `<i class="tk-dot"${npTipAttr('New from the customer since you last opened it')}></i>` : ''}<b>#${t.number}</b><i class="tk-stat st-${npEsc(t.status)}">${npEsc(({ active: 'Active', pending: 'Pending', closed: 'Closed', spam: 'Spam' })[t.status] || t.status)}</i>${t.location ? `<span>${npEsc(loc(t.location))}</span>` : ''}<span class="tk-age" title="Last activity ${ago(t.last_activity_at || t.created_at)} ago">opened ${ago(t.created_at) === 'now' ? 'just now' : ago(t.created_at) + ' ago'}</span>${trophy(t)}</span>
+      <span class="tk-person">${avatar(t)}<span class="tk-pn"><b>${npEsc(t.customer_name || t.customer_email || 'Unknown')}${isVip(t) ? '<i class="tk-vipstar" aria-label="VIP">★</i>' : ''}</b><span class="tk-sub">${npEsc(t.subject || '(no subject)')}</span></span></span>
+      <span class="tk-meta"><span>${t.urgent_at && t.status !== 'closed' ? `<i class="tk-type tk-urgent"${npTipAttr(`Marked urgent ${ago(t.urgent_at)}${t.urgent_why ? ': “' + t.urgent_why + '”' : ''}. Call them as soon as you can.`)}>Urgent</i>` : isExec(t) ? `<i class="tk-type tk-exec"${npTipAttr('On the executive list. Worked beside the line.')}>Exec</i>` : ''}${typeOf(t) ? `<i class="tk-type">${npEsc(typeOf(t))}</i>` : ''}${isFound(t) ? `<i class="tk-type tk-found"${npTipAttr(`Found by IT. ${NP_FOUND_DAYS} workdays to resolve.`)}>Found by IT</i>` : ''}${orderOf(t) ? `<i class="tk-type tk-order th-kraft"${npTipAttr('Waiting on an equipment request. Its clock stops while the ticket is Pending.')}>${npThemeMark('kraft')}Equipment request ${orderOf(t).id} · ${npEsc(NP_ORDER_LONG[orderOf(t).stage])}</i>` : ''}${offOf(t) ? `<i class="tk-type tk-off th-people"${npTipAttr(offOf(t).on ? 'Onboarding: people to set up on this ticket.' : 'Offboarding: access to remove for the people on this ticket.')}>${npThemeMark('people')}${offOf(t).on ? 'Onboarding' : 'Offboarding'} · ${offOf(t).done} of ${offOf(t).n} done</i>` : ''}${flowsOf(t).map(r => `<i class="tk-type tk-flow th-${r.flow === 'legal' ? 'legal' : 'net'}"${npTipAttr(`${r.name}: ${flowDone(r)} of ${r.steps.length} steps done.${(r.steps.find(x => !x.done_at) || {}).label ? ' Next: ' + r.steps.find(x => !x.done_at).label + '.' : ''}`)}>${npThemeMark(r.flow === 'legal' ? 'legal' : 'net')}${npEsc(r.name)} · ${flowDone(r)} of ${r.steps.length}</i>`).join('')}${linked(t).length ? `<i class="tk-type tk-projc th-proj"${npTipAttr('Part of a project in Open Work.')}>${npThemeMark('proj')}${npEsc(linked(t)[0][1].title || 'Project')}</i>` : ''}${t.work_in === 'net' && themeOf(t) === 'net' ? `<i class="tk-type tk-net th-net">${npThemeMark('net')}Network</i>` : ''}</span><span class="tk-as ${t.assignee_id ? '' : 'none'}">${npEsc(t.assignee_name || 'Unassigned')}</span></span>
+      ${tray(t)}
+    </button>`).join('') : who === 'inbox' && !q && rows.size ? inboxClear() : `<p class="note tk-empty">${waiting ? 'Loading closed tickets…' : rows.size ? 'No tickets match.' : 'No tickets yet.'}</p>`) + (all.length > vis.length ? `<button type="button" class="pol-btn tk-more" id="tk-more">Show more (${all.length - vis.length} left)</button>` : '');
+  const mb = document.getElementById('tk-more'); if (mb) mb.onclick = () => { shown += 100; draw(); };
+  document.querySelectorAll('.tk-row').forEach(b => { const h = hereOn(+b.dataset.id); if (h) { b.querySelector('.tk-top').insertAdjacentHTML('beforeend', h); b.style.setProperty('--hn', b.querySelectorAll('.tk-here .tk-hc').length); b.style.setProperty('--here-c', b.querySelector('.tk-here .tk-hc').style.getPropertyValue('--c')); b.classList.add('tk-hereon'); } });
+  const vx = document.getElementById('tk-vipx'); if (vx) vx.onclick = () => { vipOpen = ''; drawVip(); draw(); };
+  const yx = document.getElementById('tk-yx'); if (yx) yx.onclick = () => { yours = ''; draw(); };
+  const qx = document.getElementById('tk-qx'); if (qx) qx.onclick = () => { qEl.value = ''; qEl.dispatchEvent(new Event('input', { bubbles: true })); draw(); qEl.focus(); };
+  document.querySelectorAll('.tk-row').forEach(b => { b.onclick = () => openTicket(+b.dataset.id); if (+b.dataset.id === (typeof openId === 'number' ? openId : cursor)) b.classList.add('tk-cur'); });
+}
+function inboxClear() {
+  const act = [...rows.values()].filter(t => t.status === 'active' && !isFyi(t)), planned = act.filter(t => !needsUs(t)).length;
+  return `<div class="tk-clear"><span class="tk-clear-mark" aria-hidden="true"></span><h3>Inbox clear</h3><p>Nobody's waiting on IT for a next word.</p>
+    <p class="tk-clear-n">${planned} active with a plan${(heart && heart.pending) ? ` · ${heart.pending} waiting on them` : ''}</p></div>`;
+}
+// Presence: who on the team has which ticket open, live, in their color. The channel itself lives in app.js (every page).
+const ini = n => npInitials(n);
+const hereOn = id => { const ps = npHereOn(id); if (!ps.length) return '';
+  return `<span class="tk-here">${ps.map(p => `<span class="tk-hc" style="--c:${npEsc(p.color)}"${npTipAttr(`${p.name} has this open`)}>${npEsc(ini(p.name))}</span>`).join('')}</span>`; };
+const hereTrack = () => npHereSet({ ticket: openId || null });
+let hereSig = '';
+npHereFns.push(() => { const g = JSON.stringify(Object.values(npHereState).flatMap(l => l.filter(p => p.ticket).map(p => [p.email, p.ticket]))); if (g === hereSig) return; hereSig = g; draw(); if (openId) drawHereSheet(); });
+function drawHereSheet() {
+  const el = document.getElementById('tk-here-sheet'); if (!el) return;
+  const ps = npHereOn(openId);
+  el.innerHTML = ps.length ? ps.map(p => `<span class="tk-here-who" style="--c:${p.color}"><span class="tk-hc">${npEsc(ini(p.name))}</span>${npEsc(p.name.split(' ')[0])} is here too</span>`).join('') : '';
+}
+// Pending follow-up: after 3 workdays waiting on them, ask if it's still an issue; 2 more workdays of silence, close
+let followOpen = false;
+function drawFollow() {
+  const el = document.getElementById('follow');
+  if (status !== 'pending' || !follow) { el.innerHTML = ''; return; }
+  const A = +NP_HD.followup_ask || 3, C = +NP_HD.followup_close || 2, O = +NP_HD.followup_old || 30;
+  const on = !!follow.on, ask = follow.ask || [], close = follow.close || [], old = follow.old || [];
+  const item = x => `<li><button type="button" class="fu-it" data-open="${x.id}"><span class="fu-no">#${x.number}</span><span class="fu-s">${npEsc(x.subject || '(no subject)')}</span><span class="fu-c">${npEsc(x.customer || '')}</span><span class="fu-d">${x.days} workdays</span></button></li>`;
+  const grp = (l, title, why) => l.length ? `<div class="fu-grp"><div class="fu-gh"><b>${npEsc(title)}</b><span>${l.length}</span></div><p>${npEsc(why)}</p><ul>${l.map(item).join('')}</ul></div>` : '';
+  const chip = (n, label, cls) => `<span class="fu-chip ${cls} ${n ? '' : 'zero'}"><b>${n}</b>${npEsc(label)}</span>`;
+  const any = ask.length + close.length + old.length;
+  el.innerHTML = `<div class="fu-card ${on ? 'on' : 'off'}">
+    <div class="fu-row">
+      <label class="fu-sw"${npTipAttr(npCan(NP_OWNER) ? 'Turn auto follow-up on or off. Same switch as in Settings.' : 'The owner turns this on or off in Settings.')}><input type="checkbox" class="set-sw" id="fu-sw" ${on ? 'checked' : ''} ${npCan(NP_OWNER) ? '' : 'disabled'} aria-label="Auto follow-up"><span><b>Auto follow-up</b><small>${on ? 'On' : 'Off'} · check-in after ${A} workdays, close ${C} after that</small></span></label>
+      <div class="fu-chips">${chip(ask.length, on ? 'check-ins due' : 'would be due', 'ask')}${chip(close.length, on ? 'closing' : 'would close', 'close')}${chip(old.length, 'too old to auto-email', 'old')}</div>
+      ${any ? `<button type="button" class="fu-tog" id="fu-tog" aria-expanded="${followOpen}">${followOpen ? 'Hide' : 'Show'} tickets<i aria-hidden="true"></i></button>` : ''}
+    </div>
+    ${any && followOpen ? `<div class="fu-body">
+      ${grp(ask, on ? 'Check-in due' : 'Would be due a check-in', `Pending ${A}+ workdays and we had the last word. The assigned tech picks: send the check-in, nudge in their own words, or Still active. Nothing goes out on its own.`)}
+      ${on && ask.some(x => x.tech_email === me) ? '<button type="button" class="pol-btn" id="fu-mine">Review mine</button>' : ''}
+      ${grp(close, on ? 'Closing' : 'Would close', `Got the check-in ${C}+ workdays ago and never answered. ${on ? 'Closes next.' : 'Would close.'}`)}
+      ${grp(old, `Too old to auto-email`, `Pending more than ${O} workdays with no reply. Follow-up leaves these alone so nobody gets a surprise email months later. Close them or nudge by hand.`)}
+    </div>` : ''}
+  </div>`;
+  el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openTicket(+b.dataset.open));
+  const fm = document.getElementById('fu-mine'); if (fm) fm.onclick = () => npCheckins({ force: true });
+  const tg = document.getElementById('fu-tog'); if (tg) tg.onclick = () => { followOpen = !followOpen; drawFollow(); };
+  const sw = document.getElementById('fu-sw'); if (sw) sw.onchange = async () => {
+    const want = sw.checked;
+    const r = await npAsk({ title: `Turn auto follow-up ${want ? 'on' : 'off'}?`, text: want ? `Techs are asked about their Pending tickets after ${A} workdays. Nothing goes out without their OK.` : 'No more check-in prompts or auto-closes.', buttons: [['', 'Cancel'], ['go', want ? 'Turn on' : 'Turn off', 1]] });
+    if (r.pick !== 'go') { sw.checked = !want; return; }
+    const { data: cur } = await sb.from('datasets').select('data').eq('name', 'helpdesk-settings').maybeSingle();
+    const next = { ...((cur && cur.data) || {}), followup: want, changed_by: NP_CONFIG.user.email || '', changed_at: new Date().toISOString() };
+    if (want) next.followup_since = new Date().toISOString();
+    const { error } = await sb.from('datasets').upsert({ name: 'helpdesk-settings', data: next }, { onConflict: 'name' });
+    if (error) { sw.checked = !want; return npAsk({ title: 'Not saved', text: error.message, buttons: [['', 'OK', 1]] }); }
+    NP_HD = next; follow.on = want; drawFollow();
+  };
+}
+function drawSync() {
+  const el = document.getElementById('sync'); if (!heart) { el.textContent = ''; return; }
+  const late = Date.now() - new Date(heart.at) > 3 * 60e3;
+  el.className = 'note' + (heart.error || late ? ' tk-warn' : '');
+  el.textContent = heart.error ? `Sync error: ${heart.error}` : late ? `Last synced ${ago(heart.at)} ago` : '';   // quiet when it's working
+}
+// Active and Pending load together. Closed (a year of them) waits until you search or open Closed, then stays fresh with the rest.
+let closedIn = false, closedP = null;
+async function fetchSt(sts) {
+  // Supabase hands back at most 1000 rows a request; a year of closed tickets is more, so page through
+  const data = [];
+  for (let from = 0; from < 10000; from += 1000) {
+    const r = await sb.from('tickets').select(LIST).in('status', sts).order('updated_at', { ascending: false }).order('id').range(from, from + 999);
+    if (r.error) return r.error;
+    data.push(...r.data); if (r.data.length < 1000) break;
+  }
+  [...rows.values()].filter(t => sts.includes(t.status)).forEach(t => rows.delete(t.id));
+  data.forEach(t => rows.set(t.id, t));
+  return null;
+}
+async function load() {
+  const err = await fetchSt(['active', 'pending']);
+  if (err) { document.getElementById('list').innerHTML = `<p class="note">${npEsc(err.message)}</p>`; return; }
+  if (closedIn) await fetchSt(['closed']);
+  draw();
+  if (status === 'closed') loadClosed();   // arrived by a link to closed ones
+}
+function loadClosed() {
+  if (closedIn || closedP || !sb) return;
+  closedP = fetchSt(['closed']).then(err => { closedP = null; if (!err) { closedIn = true; draw(); } else document.getElementById('list').innerHTML = `<p class="note">${npEsc(err.message)}</p>`; });
+}
+// Website dots: PointClickCare, Net Health, Google, Relias, UKG. The relay checks every 3 minutes (server/site-status.mjs).
+// Over 12 minutes old means the relay stopped checking: every dot goes gray instead of staying green.
+let SITES = null;
+async function loadSites() {
+  const { data } = await sb.from('datasets').select('data').eq('name', 'site-status').maybeSingle();
+  if (data) SITES = data.data; drawSites();
+}
+function drawSites() {
+  const el = document.getElementById('sites'), L = (SITES && SITES.sites) || []; el.hidden = !L.length; if (!L.length) return;
+  const old = Date.now() - SITES.at > 12 * 60e3, t = x => new Date(x).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const day = x => (new Date(x).toDateString() === new Date().toDateString() ? '' : new Date(x).toLocaleDateString('en-US', { weekday: 'short' }) + ' ') + t(x);
+  const html = L.map(s => { const st = old ? 'unknown' : ['ok', 'warn', 'down'].includes(s.state) ? s.state : 'unknown', word = st === 'ok' ? '' : st === 'unknown' ? "Can't check" : s.word;
+    const tip = old ? `Last checked ${day(SITES.at)}. Click to see for yourself.`
+      : st === 'unknown' ? `Their status page isn't answering, so we don't know. Checked ${t(SITES.at)}.`
+      : st === 'ok' ? `${s.page ? 'Sign-in page is loading. They have no public status page.' : 'Working, says their status page.'}${s.note ? ' Notice: ' + s.note + '.' : ''} Checked ${t(SITES.at)}.`
+      : `${s.note ? s.note + '. ' : ''}Since ${day(s.since)}. Checked ${t(SITES.at)}.`;
+    return `<a class="tk-site is-${st}" href="${npEsc(s.url)}" target="_blank" rel="noopener"${npTipAttr(tip)}><i aria-hidden="true"></i>${npEsc(s.name)}${word ? ` <b>${npEsc(word)}</b>` : '<span class="tk-sr"> working</span>'}</a>`; }).join('');
+  if (el._h !== html) { el._h = html; el.innerHTML = html; }   // unchanged: leave it, so an open tip doesn't blink
+}
+async function loadHeart() {
+  loadSites().catch(() => {});
+  const { data } = await sb.from('datasets').select('data').eq('name', 'tickets-sync').maybeSingle();
+  if (data) { heart = data.data; users = (heart.users || []).slice().sort((a, b) => a.name.localeCompare(b.name)); }
+  const { data: f } = await sb.from('datasets').select('data').eq('name', 'pending-followup').maybeSingle();
+  follow = f ? f.data : null;
+  drawSync(); drawFollow();
+}
+
+// ── Unread: a ticket is new to you when the customer has written since you last opened it (per person, like Gmail) ──
+// Kept in store-seen-<you>: { since, t: { ticketId: when you last looked } }. Everything before your first visit counts as read.
+let seen = null, seenTimer = null;
+const seenName = () => 'seen-' + me.split('@')[0].replace(/[^a-z0-9]/g, '-');
+async function loadSeen() {
+  seen = await npStoreGet(seenName());
+  if (!seen || !seen.since) { seen = { since: new Date().toISOString(), t: {} }; npStorePut(seenName(), seen); }
+  seen.t = seen.t || {};
+}
+const unread = t => !!(seen && t.last_customer_at && new Date(t.last_customer_at) > new Date(seen.t[t.id] || seen.since));
+function markSeen(id) {
+  if (!seen || !id || id === 'new') return;
+  seen.t[id] = new Date().toISOString(); draw();
+  clearTimeout(seenTimer); seenTimer = setTimeout(() => {
+    const old = Date.now() - 90 * 864e5; for (const [k, v] of Object.entries(seen.t)) if (new Date(v) < old && !rows.has(+k)) delete seen.t[k];   // forget long-gone tickets
+    npStorePut(seenName(), seen);
+  }, 800);
+}
+
+// ── One ticket ──
+async function openTicket(id) {
+  picking = false; if (openId !== id) { shots = []; rmtOpen = null; rmtQ = ''; }
+  openId = id; confirmReply = false; hereTrack();
+  document.getElementById('sheet').hidden = false; document.body.classList.add('tk-noscroll');
+  const pre = focus && zenReady(id);
+  drawSheet(rows.get(id) || { id }, !pre);
+  if (!pre) {
+    const [{ data: t }, { data: a }] = await Promise.all([
+      sb.from('tickets').select('*').eq('id', id).maybeSingle(),
+      sb.from('ticket_actions').select('*').eq('ticket_id', id).order('id', { ascending: false }).limit(20)]);
+    if (openId !== id) return;
+    if (t) rows.set(id, t);
+    (a || []).forEach(x => acts.set(x.id, x));
+    drawSheet(rows.get(id));
+  }
+  markSeen(id);
+  cursor = id; document.querySelectorAll('.tk-row').forEach(b => b.classList.toggle('tk-cur', +b.dataset.id === id));
+}
+function closeSheet() { focus = null; openId = null; shots = []; newAct = null; const sh = document.getElementById('sheet'); sh.hidden = true; sh.classList.remove('tk-zen'); document.body.classList.remove('tk-noscroll', 'tk-zen-on'); hereTrack(); npEmbedSay('closed'); }
+const isRes = h => h.type === 'note' && /^\s*Resolution:/i.test(h.body || '');
+const LABEL = h => isRes(h) ? 'Resolution' : h.type === 'note' ? 'Note' : h.by_type === 'tech' ? 'Tech' : 'Customer';
+// The sheet's left edge carries the status color, so it stays visible while you scroll the conversation
+// Status in the open ticket (1/1): Active | Pending on the left, Close at the end; once closed, "Closed 2m ago" and Reopen
+const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const stLeft = t => t.status === 'closed'
+  ? `<div class="tk-closed-l">${CHECK}Closed ${t.closed_at ? ago(t.closed_at) + ' ago' : 'just now'}</div>`
+  : `<div class="np-seg" role="group" aria-label="Status">${['active', 'pending'].map(k => `<button type="button" data-st="${k}" class="${t.status === k ? 'on' : ''}" aria-pressed="${t.status === k}">${ST[k]}</button>`).join('')}</div>`;
+const stRight = t => t.status === 'closed'
+  ? `<button type="button" class="tk-reopen" data-st="active"${npTipAttr('Back to Active')}>Reopen</button>`
+  : `<button type="button" class="tk-closebtn" data-st="closed" aria-keyshortcuts="e"${npTipAttr('Close the ticket (e)')}>${CHECK}Close</button>`;
+// Show the change right away; the relay confirms it in FreeScout a few seconds later
+const stBind = (t, b) => b.onclick = async () => {
+  const st = b.dataset.st; if (st === t.status) return;
+  if (st === 'closed') return andNext(t, () => closeWithNote(t), 900);
+  if (st === 'pending') return andNext(t, () => setStatus(t, st));
+  setStatus(t, st);
+};
+function stPaint(t) {
+  const acts = document.querySelector('#sheetbox .tk-acts'); if (!acts) return;
+  const hd = acts.closest('.tk-hd'); if (hd) hd.className = hd.className.replace(/\bst-\S+/, 'st-' + (t.status || ''));
+  acts.querySelector('.np-seg, .tk-closed-l')?.replaceWith(Object.assign(document.createElement('template'), { innerHTML: stLeft(t) }).content);
+  acts.querySelector('.tk-closebtn, .tk-reopen')?.replaceWith(Object.assign(document.createElement('template'), { innerHTML: stRight(t) }).content);
+  acts.querySelectorAll('[data-st]').forEach(b => stBind(t, b));
+}
+const stEdge = t => { const b = document.getElementById('sheetbox'); if (!b) return; b.classList.remove('st-active', 'st-pending', 'st-closed', 'st-spam'); if (t.status) b.classList.add('st-' + t.status); };
+// The facility beside the ticket number is a picker. Same list as New ticket; the relay saves it in FreeScout and leaves a note.
+const facPick = t => { const L = (heart && heart.locations) || [], now = L.find(l => l.name === t.location);
+  if (!L.length) return t.location ? ' · ' + npEsc(loc(t.location)) : '';
+  return ` · <select class="tk-facsel" id="tk-fac" aria-label="Facility"${npTipAttr('Wrong facility? Pick the right one.')}>${now ? '' : `<option value="" selected disabled>${t.location ? npEsc(loc(t.location)) : 'Add facility'}</option>`}${L.map(l => `<option value="${l.id}"${l === now ? ' selected' : ''}>${npEsc(loc(l.name))}</option>`).join('')}</select>`; };
+// The type picks the workflow: Begin shows only for types that have one. Ordering also shows on onboarding (they need a laptop).
+function beginBtns(t) {
+  const o = offOf(t), k = t.work_in, live = t.status !== 'closed', b = [];
+  if ((k === 'off' || k === 'people') && !(o && o.recs.length) && !NPD.drafting(t.id) && live) b.push(`<button type="button" class="tk-begin" data-begin="off" aria-keyshortcuts="b">${npSvg('badge')}Begin offboarding</button>`);
+  if ((k === 'on' || k === 'people') && !(o && o.on) && live) b.push(`<a class="tk-begin" href="/offboarding/?mode=on&ticket=${t.id}">${npSvg('badge')}Begin onboarding</a>`);
+  if ((k === 'buy' || k === 'on') && !orderOf(t) && live) b.push(`<a class="tk-begin" href="/orders/?ticket=${t.id}"${npTipAttr('The ticket goes to Pending while it ships, and links to the request.')}>${npSvg('orders')}Begin equipment request</a>`);
+  const sug = flowsOf(t).length ? null : npFlowSuggest(t, FLOWS);
+  FLOWS.filter(f => !flowsOf(t).some(r => r.flow === f.key) && (!f.type || f.type === k || (sug && sug.key === f.key))).forEach(f => b.push(`<button type="button" class="tk-begin" data-mkflow="${npEsc(f.key)}"${npTipAttr(`${f.type && f.type !== k ? `Looks like one. Sets the type to ${BNAME[f.type] || f.type}. ` : ''}${(f.steps || []).length} steps, each one signed by whoever does it.`)}>${flowIcon(f)}Begin ${npEsc(String(f.name || '').toLowerCase())}</button>`));
+  return b.join('');
+}
+// What the drawer needs from this page
+const drawerCtx = t => ({ sb, me: { email: me, name: NP_CONFIG.user.fullName || me }, recs: (offOf(t) || { recs: [] }).recs, checks: OFFCHK, facs, team: users.filter(assignable),
+  boss: (users.find(u => u.id === t.assignee_id) || {}).email || '', noReply: isNR(t), queue: (k, f) => queue(t, k, f), close: () => setStatus(t, 'closed'), take: () => takeIt(t),
+  people: loadPeople, reload: async () => { await loadOffs(); drawMine(); draw(); if (openId === t.id) drawSheet(rows.get(t.id) || t); }, redraw: () => { if (openId === t.id) drawSheet(rows.get(t.id) || t); } });
+let OFFCHK = NP_OFF_DEFAULT, mineAll = false;
+// Your steps: parts of other people's tickets that are yours (Settings > Who does what, or handed to you)
+function drawMine() {
+  const el = document.getElementById('mysteps'); if (!el) return;
+  const out = [];
+  offBy.forEach((o, id) => { const t = rows.get(id); if (!t || t.status === 'closed' || (t.assignee_id && t.assignee_id === myId())) return;
+    NPD.mine(o.recs, OFFCHK, me).forEach(s => out.push({ id, t, ...s })); });
+  el.hidden = !out.length; if (!out.length) { el.innerHTML = ''; return; }
+  const show = mineAll ? out : out.slice(0, 3);
+  el.innerHTML = `<span class="tk-my-l">Your steps</span>${show.map(s => `<button type="button" class="tk-my" data-my="${s.id}"><b>${npEsc(s.title)}</b><span>${npEsc(s.who)}</span><small>${npEsc([loc(s.t.location), '#' + s.t.number].filter(Boolean).join(' · '))}</small></button>`).join('')}${out.length > show.length ? `<button type="button" class="tk-tool" id="my-all">${out.length - show.length} more</button>` : ''}`;
+  el.querySelectorAll('[data-my]').forEach(b => b.onclick = () => openTicket(+b.dataset.my));
+  const a = el.querySelector('#my-all'); if (a) a.onclick = () => { mineAll = true; drawMine(); };
+}
+function drawSheet(t, loading) { const back = NPD.hold(); drawSheetInner(t, loading); NPD.mount(document.getElementById('tk-drawer'), t, drawerCtx(t)); back(); drawHereSheet(); }
+function drawSheetInner(t, loading) {
+  const box = document.getElementById('sheetbox'); stEdge(t);
+  if (compFor !== t.id) { compFor = t.id; compMode = t.customer_email ? 'reply' : 'note'; }
+  const draft = (box.querySelector('#tk-msg') || {}).value || '';
+  const later = [...acts.values()].filter(a => a.ticket_id === t.id && isLater(a)).sort((a, b) => new Date(a.send_at) - new Date(b.send_at));
+  // What you just sent to FreeScout: shows while it's on its way, a short receipt once through (20s), and stays if it failed
+  const QL = a => ({ status: 'Status → ' + (ST_ALL[a.value] || a.value), assign: 'Assigned to ' + ((users.find(u => String(u.id) === a.value) || {}).name || a.value), note: 'Note', reply: 'Reply', resolve: 'Resolution', requester: 'Requester → ' + ((a.data || {}).email || ''), type: 'Type → ' + (BNAME[a.value] || a.value), location: 'Facility → ' + loc((((heart && heart.locations) || []).find(l => String(l.id) === a.value) || {}).name || a.value) }[a.kind]);
+  const mine = [...acts.values()].filter(a => a.ticket_id === t.id && QL(a) && !isLater(a) && (!a.done_at || a.error || Date.now() - new Date(a.done_at) < 20e3)).sort((a, b) => b.id - a.id);
+  const threads = t.threads || [];
+  box.innerHTML = `${focus ? `<div class="tk-focus" role="status"><b>Focus</b><span>${focus.left} left${focus.done ? ` · ${focus.done} done` : ''}</span><i class="tk-zen-sp"></i><button type="button" id="tk-f-skip" aria-keyshortcuts="s"${npTipAttr('Pass on this one for now (s)')}>Skip</button><button type="button" id="tk-f-exit">Exit</button></div>` : ''}
+    <div class="tk-hd st-${npEsc(t.status || '')}"><i class="tk-band" aria-hidden="true"></i><div class="tk-card-in">
+      <div class="tk-card-top"><button type="button" class="tk-x" id="tk-close" aria-label="Close">←</button><span class="tk-sh-num"><b>#${t.number || ''}</b>${facPick(t)}</span>${trophy(t)}<span class="tk-top-r"><span class="tk-rmt">${remoteIn(t)}</span></span></div>
+      ${reqEdit === t.id
+        ? `<form class="tk-req" id="tk-req"><input class="pol-in" type="email" id="tk-req-email" list="tk-people" placeholder="Who it's for: their email" autocomplete="off" value=""><input class="pol-in" id="tk-req-name" placeholder="Name (if new)"><button type="button" class="pol-btn" id="tk-req-x">Cancel</button><button type="submit" class="pol-btn primary"${npTipAttr("Replies go to them from now on. A note records the change.")}>Change</button><p class="tk-req-msg" id="tk-req-msg" role="status"></p></form>`
+        : `<div class="tk-person lg">${avatar(t)}<span class="tk-pn"><b>${npEsc(t.customer_name || t.customer_email || 'Unknown')}${npCan(NP_OWNER) && t.customer_email ? `<button type="button" class="tk-vipbtn ${isVip(t) ? 'on' : ''}" id="tk-vip" aria-pressed="${isVip(t)}"${npTipAttr(isVip(t) ? 'VIP. Their open tickets show in your Waiting on you strip. Click to remove.' : 'Make them a VIP: their open tickets show in a strip above your list, so their asks don\'t get lost.')}>${isVip(t) ? '★' : '☆'}</button>` : ''}</b><span class="tk-sh-meta">${t.customer_email ? `<a href="mailto:${npEsc(t.customer_email)}">${npEsc(t.customer_email)}</a> · ` : ''}<button type="button" class="tk-reqbtn" id="tk-req-go"${npTipAttr('Logged under the wrong person? Point the ticket at who it is for.')}>Change</button></span></span></div>`}
+      <h2 id="tk-title">${npEsc(t.subject || '')}</h2>
+      <div class="tk-sh-meta">${t.created_at ? 'Opened ' + ago(t.created_at) + ' ago · ' : ''}<a href="${FS_LINK(t.id)}" target="_blank" rel="noopener">FreeScout</a></div>
+      ${(h => h ? `<button type="button" class="tk-latest" id="tk-latest"${npTipAttr('Jump to it in the conversation')}><small>Latest from ${npEsc(String(h.by || whoOf(t)).split(' ')[0])} · ${ago(h.at)} ago</small><span>${npEsc(npTidy(h.body))}</span></button>` : '')(threads.filter(h => h.type === 'customer' && h.by_type === 'customer' && String(h.body || '').trim()).sort((a, b) => new Date(b.at) - new Date(a.at))[0])}
+      <span id="tk-live">${tray(t, true)}</span>
+      ${t.rating ? `<div class="tk-said"><span class="tk-said-f">${npEsc(t.rating_face || '')}</span><span><b>${FACES[t.rating]}</b>${t.rating_tags && t.rating_tags.length ? ' · ' + npEsc(t.rating_tags.join(', ')) : ''}${t.rating_note ? `<q>${npEsc(t.rating_note)}</q>` : ''}${(t.rating_history || []).length > 1 ? `<small class="tk-said-hist">Changed: ${t.rating_history.map(h => `${npEsc(h.face || FACES[h.score])} ${npEsc(npAgo(h.at))}`).join(' → ')}</small>` : ''}${t.rating_phone ? `<a class="tk-said-call" href="tel:${npEsc(t.rating_phone.replace(/[^0-9+]/g, ''))}">Call back: ${npEsc(t.rating_phone)}</a>` : ''}</span></div>` : ''}
+      <div id="tk-here-sheet" class="tk-here-sheet"></div>
+      ${isFyi(t) ? `<div class="tk-fyi"><div><b>FYI</b><span>${npEsc(fyiWhy(t))} The Response clock is off.</span></div><button type="button" class="pol-btn" id="tk-fyi-clear"${npTipAttr('Nothing for IT. Moves it to IT Alerts, closed, off the board and out of everyone\'s times.')}>Clear</button><button type="button" class="pol-btn primary" id="tk-fyi-act"${npTipAttr('IT needs to do something. It joins the board and the clocks start.')}>Act on this</button></div>` : ''}
+      <div class="tk-acts">
+        ${stLeft(t)}
+        <select class="pol-in" id="tk-assign" aria-label="Assignee"><option value="" ${t.assignee_id ? '' : 'selected'} disabled>Unassigned</option>${users.filter(u => assignable(u) || u.id === t.assignee_id).map(u => `<option value="${u.id}" ${u.id === t.assignee_id ? 'selected' : ''}>${npEsc(u.name)}${u.email === me ? ' (me)' : ''}</option>`).join('')}</select>
+        <select class="pol-in tk-typesel${t.work_by === 'guess' ? ' guess' : ''}" id="tk-type" aria-label="Type"${npTipAttr(t.work_by === 'guess' ? 'Northpoint guessed this. Change it if it is wrong; it learns from you.' : 'Which chip this ticket sits in')}>${BATCH.filter(b => b[0] !== 'done' && (b[0] !== 'people' || t.work_in === 'people')).map(b => `<option value="${b[0]}" ${(t.work_in || 'unk') === b[0] ? 'selected' : ''}>${npEsc(b[1])}${t.work_by === 'guess' && t.work_in === b[0] ? ' (guess)' : ''}</option>`).join('')}${t.work_in === 'done' ? `<option value="done" selected>Likely done</option>` : ''}</select>${stRight(t)}
+      </div>
+      <div class="tk-sh-proj"><span class="tk-proj-r"><span class="tk-grp" role="group" aria-label="Next">${t.reopened && t.status !== 'closed' ? `<button type="button" class="tk-tool" id="tk-split"${npTipAttr("Their new message is a different problem? Split it off. This ticket goes back to closed and the reopen doesn't count.")}>${TI.split}New issue</button>` : ''}${beginBtns(t)}${picking
+        ? `<select class="pol-in" id="tk-pick" aria-label="Add to a project"><option value="" selected disabled>Add to…</option><option value="new">New project from this ticket</option>${Object.entries(work).filter(([, x]) => x.status !== 'Done' && x.status !== 'Dropped' && !tnums(x.ticket).includes(String(t.number))).sort((a, b) => (a[1].title || '').localeCompare(b[1].title || '')).map(([id, x]) => `<option value="${id}">${npEsc(x.title || 'Untitled')}</option>`).join('')}</select><button type="button" class="tk-tool" id="tk-pickx">Cancel</button>`
+        : `<button type="button" class="tk-tool tk-mkproj" id="tk-proj">${TI.proj}${linked(t).length ? 'Another project' : 'Add to a project'}</button>`}</span>${linked(t).map(([id, x]) => `<a class="tk-plink" href="/work/?item=${id}">Project · ${npEsc(x.title || 'Untitled')} · ${npEsc(x.status || 'Not started')} →</a>`).join('')}</span><span class="tk-sort" role="group" aria-label="Sort it">${t.status !== 'spam' ? `<button type="button" class="tk-tool tk-spam" id="tk-spam" aria-label="Spam"${npTipAttr('Spam. Moves it out of the way in FreeScout.')}>${TI.spam}</button>` : ''}<button type="button" class="tk-tool" id="tk-bots" aria-label="Bots"${npTipAttr('Bots. An automated email, list or bot, not a person? Move it to IT Alerts (FreeScout mailbox 4). It leaves this board and its clock stops.')}>${TI.bots}</button>${!npMetrics() ? '' : `<button type="button" class="tk-tool ${isNR(t) ? 'on' : ''}" id="tk-noreply" aria-pressed="${isNR(t)}" aria-label="No reply needed"${npTipAttr(isNR(t) ? `No reply needed is on${npNoReplyRule(t, NR) ? ', for every email like this' : ''}: no Response clock. Click to turn it off.` : 'No reply needed? A report or notice with work to do, but nobody waiting on an answer. Stops the Response clock; Resolution still counts.')}>${TI.noreply}</button>`}<button type="button" class="tk-tool ${isFound(t) ? 'on' : ''}" id="tk-found" aria-pressed="${isFound(t)}" aria-label="Found by IT"${npTipAttr(isFound(t) ? `Found by IT is on: ${NP_FOUND_DAYS} workdays to resolve, tracked on its own page. Click to make it a regular ticket.` : `Nobody reported this, IT spotted it? Mark it Found by IT: ${NP_FOUND_DAYS} workdays to resolve, kept out of Helpdesk metrics, tracked on its own page.`)}>${TI.found}</button></span></div>
+    </div></div>
+    ${mine.length ? `<div class="tk-queue">${mine.map(a => `<div class="${a.error ? 'err' : a.done_at ? 'ok' : ''}">${npEsc(QL(a))}${a.data && a.data.photos && a.data.photos.length ? ` + ${a.data.photos.length} photo${a.data.photos.length > 1 ? 's' : ''}` : ''}${a.data && a.data.cc && a.data.cc.length ? `, cc ${npEsc(a.data.cc.join(', '))}` : ''} ${a.error ? '· failed: ' + npEsc(a.error) : a.done_at ? '· in FreeScout ✓' : '· sending…'}</div>`).join('')}</div>` : ''}
+    <div id="tk-drawer"></div>
+    ${offOf(t) && offOf(t).on ? `<a class="tk-offbox th-mat th-people" href="/offboarding/?mode=on"><span class="ob-mark" aria-hidden="true">${npSvg('badge')}</span><b>Onboarding</b><span>${offOf(t).done} of ${offOf(t).n} ${offOf(t).n === 1 ? 'person' : 'people'} set up</span><em>Go to workflow →</em></a>` : ''}
+    ${orderOf(t) ? `<a class="tk-orderbox th-mat th-kraft" href="/orders/?open=${orderOf(t).id}"><span class="tk-ob-top"><span class="od-mark" aria-hidden="true">${npSvg('orders')}</span><b>Equipment request ${orderOf(t).id}</b><span>${npEsc(NP_ORDER_LONG[orderOf(t).stage])}</span><em>Open request →</em></span>${npOrderStrip(orderOf(t).stage)}</a>` : ''}
+    ${flowsOf(t).map(r => flowBox(t, r)).join('')}
+    <div class="tk-sec">Conversation</div>
+    ${t.archived && !(t.threads || []).length ? `<p class="note tk-arch">Closed over ${+NP_HD.closed_days || 7} days ago, so Northpoint keeps only this summary. The messages are in <a href="${FS_LINK(t.id)}" target="_blank" rel="noopener">FreeScout</a>.</p>` : ''}
+    <div class="tk-compose mode-${compMode}"><div class="tk-mode" role="tablist" aria-label="Reply or note"><button type="button" role="tab" data-mode="reply" aria-selected="${compMode === 'reply'}"${t.customer_email ? '' : ' disabled'}>Reply</button><button type="button" role="tab" data-mode="note" aria-selected="${compMode === 'note'}"${npTipAttr('Notes stay in IT. The customer never sees them.')}>Note</button></div>${compMode === 'reply' ? ccRow(t) : ''}<textarea id="tk-msg" class="pol-in" rows="3" placeholder="${compMode === 'reply' ? 'Write a reply to ' + npEsc(whoOf(t)) : 'Write a note. Only IT sees it.'}">${npEsc(draft)}</textarea>
+      <div class="tk-btns"><span class="tk-shots" id="tk-shots"></span>${compMode === 'reply' && t.customer_email && !ccOf(t).open ? `<button type="button" class="tk-ccbtn" id="tk-cc-go"${npTipAttr('Copy someone else on your replies')}>CC</button>` : ''}${compMode === 'note' ? '<button type="button" class="pol-btn primary" id="tk-note">Add note</button>' : `<button type="button" class="pol-btn tk-laterbtn" id="tk-later" aria-label="Send later"${npTipAttr('Send later: pick a time, like 8 AM tomorrow')}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button><span class="tk-split"><button type="button" class="pol-btn primary" id="tk-reply"${npTipAttr('Emails ' + (t.customer_email || 'the customer') + (ccOf(t).list.length ? ', CC ' + ccOf(t).list.join(', ') : '') + '. You get 5 seconds to undo. ' + MODK + '+Enter sends.')}>Reply</button>${t.status === 'active' || t.status === 'pending' ? `<button type="button" class="pol-btn primary tk-split-c" id="tk-split-c" aria-haspopup="true" aria-expanded="false" aria-label="More ways to send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><span class="tk-split-m" id="tk-split-m" role="menu" hidden><button type="button" role="menuitem" id="tk-replyclose"${npTipAttr('Sends it, closes the ticket and saves your reply as what fixed it. You get 5 seconds to undo.')}>Reply and close</button></span>` : ''}</span>`}</div></div>
+    ${later.map(a => `<div class="tk-later" data-later="${a.id}"><div class="tk-later-h"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><b>Reply scheduled</b><span>${npEsc(whenTxt(a.send_at))}</span>${a.data && a.data.cc && a.data.cc.length ? `<span>· CC ${a.data.cc.length}</span>` : ''}</div><div class="tk-later-b">${npEsc(a.body || '')}</div><div class="tk-later-a"><button type="button" class="tk-tool" data-lx="edit">Edit</button><button type="button" class="tk-tool" data-lx="now">Send now</button><button type="button" class="tk-tool" data-lx="cancel">Cancel</button></div></div>`).join('')}
+    <div class="tk-threads">${outbox(t).map(o => `<div class="tk-th message tech ${o.sent ? 'sent' : 'sending'}"><div class="tk-th-h"><b>${npEsc(NP_CONFIG.user.fullName || 'You')}</b><span>${o.sent ? 'Sent' : 'Sending…'}</span><span>just now</span></div><div class="tk-th-b">${npEsc(o.body)}</div></div>`).join('')}${loading && !threads.length && !outbox(t).length ? '<p class="note">Loading…</p>' : threads.map(h => h.type === 'lineitem'
+      ? `<div class="tk-li">${npEsc(h.body)} · ${ago(h.at)} ago</div>`
+      : `<div class="tk-th ${h.type} ${h.by_type || ''} ${isRes(h) ? 'res' : ''}" data-at="${npEsc(h.at || '')}"><div class="tk-th-h"><b>${npEsc(h.by || '')}</b><span>${LABEL(h)}</span><span>${ago(h.at)} ago</span></div><div class="tk-th-b">${npEsc(npTidy(h.body))}</div>${files(h)}</div>`).join('')}</div>`;
+  // Triage (Spam, Bots, No reply needed, Found by IT) lives behind ··· at the top right, beside Remote in. A dot shows when one is on.
+  { const so = box.querySelector('.tk-sort'), tr = box.querySelector('.tk-top-r'); if (so && tr) {
+    so.querySelectorAll('.tk-tool').forEach(b => b.insertAdjacentHTML('beforeend', `<span>${npEsc(b.getAttribute('aria-label') || '')}</span>`));
+    const on = !!so.querySelector('.tk-tool.on'), w = document.createElement('span'); w.className = 'tk-tri';
+    w.innerHTML = `<button type="button" class="tk-tri-b${on ? ' on' : ''}" id="tk-tri-b" aria-haspopup="true" aria-expanded="false" aria-label="Sort it: spam, bots, no reply needed, found by IT">···</button><div class="tk-tri-m" id="tk-tri-m" role="menu" hidden></div>`;
+    w.querySelector('.tk-tri-m').appendChild(so); tr.appendChild(w);
+    const tb = w.querySelector('#tk-tri-b'), tm = w.querySelector('#tk-tri-m'), shut = () => { tm.hidden = true; tb.setAttribute('aria-expanded', 'false'); };
+    tb.onclick = e => { e.stopPropagation(); tm.hidden = !tm.hidden; tb.setAttribute('aria-expanded', String(!tm.hidden)); };
+    tm.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); shut(); tb.focus(); } };
+  } }
+  shotsUI(box.querySelector('#tk-shots')); pics(box); ccWire(box, t); remoteMenu(box, t);
+  box.querySelector('#tk-close').onclick = () => focus ? zenExit() : closeSheet();
+  const fs_ = box.querySelector('#tk-f-skip'); if (fs_) fs_.onclick = focusSkip;
+  const lt = box.querySelector('#tk-latest'); if (lt) lt.onclick = () => { const all = [...box.querySelectorAll('.tk-th.customer[data-at]')].sort((a, b) => new Date(b.dataset.at) - new Date(a.dataset.at)), el = all[0];
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.remove('tk-flash'); void el.offsetWidth; el.classList.add('tk-flash'); } };
+  const fx_ = box.querySelector('#tk-f-exit'); if (fx_) fx_.onclick = zenExit;
+  box.querySelectorAll('[data-begin]').forEach(b => b.onclick = () => NPD.begin(t, drawerCtx(t)));
+  box.querySelectorAll('[data-mkflow]').forEach(b => b.onclick = () => { b.disabled = true; startFlow(t, b.dataset.mkflow); });
+  box.querySelectorAll('[data-fck]').forEach(b => b.onclick = () => { const [id, i] = b.dataset.fck.split(':').map(Number); tickFlow(t, id, i); });
+  box.querySelectorAll('[data-fdl]').forEach(inp => inp.onchange = async () => {
+    const { error } = await sb.from('ticket_flows').update({ deadline: inp.value || null }).eq('id', +inp.dataset.fdl);
+    if (error) return npAsk({ title: 'Not saved', text: error.message, buttons: [['', 'OK', 1]] });
+    await loadFlows(); drawSheet(rows.get(t.id) || t);
+  });
+  box.querySelectorAll('[data-fstop]').forEach(b => b.onclick = async () => {
+    const r = flowsOf(t).find(x => x.id === +b.dataset.fstop); if (!r) return;
+    const a = await npAsk({ title: `Remove the ${r.name}?`, text: flowDone(r) ? `${flowDone(r)} ticked steps go with it. The notes stay on the ticket.` : 'Nothing is ticked yet.', buttons: [['', 'Keep it'], ['go', 'Remove', 1]] });
+    if (a.pick !== 'go') return;
+    const { error } = await sb.from('ticket_flows').update({ status: 'cancelled' }).eq('id', r.id);
+    if (error) return npAsk({ title: 'Not removed', text: error.message, buttons: [['', 'OK', 1]] });
+    queue(t, 'note', { body: `${r.name} removed in Northpoint.` });
+    await loadFlows(); draw(); drawSheet(rows.get(t.id) || t);
+  });
+  const fb = box.querySelector('#tk-found'); if (fb) fb.onclick = async () => {
+    fb.disabled = true;
+    try { found = await npFoundSet(t.id, !isFound(t), me); } catch { alert("Couldn't save that. Try again."); }
+    draw(); drawSheet(rows.get(t.id) || t);
+  };
+  const fa = box.querySelector('#tk-fyi-act'); if (fa) fa.onclick = async () => {
+    fa.disabled = true;
+    try { NR.act = await npFyiAct(t, me); } catch { fa.disabled = false; return alert("Couldn't save that. Try again."); }
+    draw(); drawSheet(rows.get(t.id) || t);
+  };
+  const fc = box.querySelector('#tk-fyi-clear'); if (fc) fc.onclick = async () => {
+    fc.disabled = true;
+    const { error } = await sb.from('ticket_actions').insert([{ ticket_id: t.id, kind: 'status', value: 'bots' }, { ticket_id: t.id, kind: 'status', value: 'closed', data: { bots: true } }]);
+    if (error) { fc.disabled = false; return alert("Couldn't clear it: " + error.message); }
+    rows.delete(t.id); closeSheet(); draw();
+  };
+  const vb = box.querySelector('#tk-vip'); if (vb) vb.onclick = async () => { vb.disabled = true; await setVip(t.customer_email, !isVip(t)); drawSheet(rows.get(t.id) || t); };
+  const nrb = box.querySelector('#tk-noreply'); if (nrb) nrb.onclick = async () => {
+    const on = !isNR(t), rule = npNoReplyRule(t, NR);
+    let every = false;
+    if (on) {
+      const r = await npAsk({ title: 'No reply needed?', text: 'Stops the Response clock. Resolution still counts.', buttons: [['', 'Cancel'], ['one', 'Just this ticket', 0, ''], ['all', 'Every email like this', 1, `From ${t.customer_email || 'this sender'} with this subject. Next ones come in already marked.`]] });
+      if (!r.pick) return; every = r.pick === 'all';
+    } else if (rule) {
+      const r = await npAsk({ title: 'Turn off No reply needed?', text: `This also stops marking new emails from ${rule.from} with this subject.`, buttons: [['', 'Cancel'], ['off', 'Turn it off', 1]] });
+      if (r.pick !== 'off') return;
+    }
+    nrb.disabled = true;
+    try { NR = await npNoReplySet(t, on, me, every); } catch { alert("Couldn't save that. Try again."); }
+    draw(); drawSheet(rows.get(t.id) || t);
+  };
+  const sp = box.querySelector('#tk-spam'); if (sp) sp.onclick = async () => {
+    const r = await npAsk({ title: 'Mark as spam?', buttons: [['', 'Cancel'], ['spam', 'Mark as spam', 1, "Moves it to FreeScout's Spam folder. It leaves this list and doesn't count toward anyone's times."]] });
+    if (r.pick === 'spam') { setStatus(t, 'spam'); closeSheet(); }
+  };
+  // Bots and lists go to IT Alerts (FreeScout mailbox 4), where workflow 1 stages the rest. Off the board, off the clock.
+  const bt = box.querySelector('#tk-bots'); if (bt) bt.onclick = async () => {
+    const from = t.customer_email || 'this sender';
+    const r = await npAsk({ title: 'Move to IT Alerts?', text: `From ${from}. It leaves the helpdesk board and stops counting toward anyone's times. Deal with it in FreeScout (IT Alerts) or Gmail. To catch this sender automatically next time, add it to workflow 1 in FreeScout.`, buttons: [['', 'Cancel'], ['go', 'Move to IT Alerts', 1]] });
+    if (r.pick === 'go') { setStatus(t, 'bots'); closeSheet(); }
+  };
+  const spl = box.querySelector('#tk-split'); if (spl) spl.onclick = async () => {
+    const r = await npAsk({ title: 'Split off as a new issue?', buttons: [['', 'Cancel'], ['split', 'Split it', 1, `Opens a new ticket with their latest message. #${t.number} goes back to closed.`]] });
+    if (r.pick !== 'split') return;
+    const theirs = (t.threads || []).filter(h => h.by_type === 'customer' && h.type === 'customer').sort((a, b) => new Date(b.at) - new Date(a.at))[0];
+    const { data, error } = await sb.from('ticket_actions').insert({ ticket_id: 0, kind: 'create', body: (theirs && theirs.body) || `Follow-up from #${t.number}.`,
+      data: { email: t.customer_email, name: t.customer_name, subject: t.subject, location_name: t.location, assign: true, split_from: t.id, split_number: t.number } }).select().single();
+    if (error) return alert("Couldn't split it: " + error.message);
+    newAct = data.id; watchNew(data.id);
+  };
+  // Link a ticket to Open Work: a new item, or an existing one (the ticket stays in FreeScout)
+  const pb = box.querySelector('#tk-proj'); if (pb) pb.onclick = async () => { work = await npStoreGet('work'); picking = true; drawSheet(t); };
+  const px = box.querySelector('#tk-pickx'); if (px) px.onclick = () => { picking = false; drawSheet(t); };
+  const pk = box.querySelector('#tk-pick'); if (pk) pk.onchange = async () => {
+    work = await npStoreGet('work'); const log = await npStoreGet('work-log');
+    const now = new Date().toISOString(), num = '#' + t.number;
+    let id = pk.value;
+    if (id === 'new') {
+      id = 'w' + Date.now().toString(36);
+      work[id] = { title: t.subject || 'Ticket ' + num, status: 'Not started', facility: facOf(t), ticket: num, created: now, updated: now };
+      log[Date.now().toString(36) + 'n'] = { item: id, field: 'created', from: '', to: 'from ticket ' + num, at: now };
+    } else if (work[id]) {
+      const from = work[id].ticket || '';
+      work[id].ticket = from ? from + ', ' + num : num; work[id].updated = now;
+      log[Date.now().toString(36) + 't'] = { item: id, field: 'ticket', from, to: work[id].ticket, at: now };
+    }
+    picking = false;
+    if (!(await npStorePut('work', work) && await npStorePut('work-log', log))) alert("Couldn't save to Open Work");
+    drawSheet(t);
+  };
+  box.querySelectorAll('.tk-acts [data-st]').forEach(b => stBind(t, b));
+  // Change who the ticket is for
+  const fp = box.querySelector('#tk-fac'); if (fp) fp.onchange = () => { const l = ((heart && heart.locations) || []).find(x => String(x.id) === fp.value); if (!l) return;
+    t.location = l.name; draw(); queue(t, 'location', { value: String(l.id) }); };
+  const rg = box.querySelector('#tk-req-go'); if (rg) rg.onclick = async () => { reqEdit = t.id; drawSheet(t); await loadPeople(); const f = document.getElementById('tk-req-email'); if (f) f.focus(); };
+  const rf = box.querySelector('#tk-req'); if (rf) {
+    const em = rf.querySelector('#tk-req-email'), nm = rf.querySelector('#tk-req-name'), say = m => { rf.querySelector('#tk-req-msg').textContent = m; };
+    em.onchange = () => { const p = people && people.get(em.value.trim().toLowerCase()); if (p && p.n && !nm.value) nm.value = p.n; };
+    rf.querySelector('#tk-req-x').onclick = () => { reqEdit = null; drawSheet(t); };
+    rf.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); reqEdit = null; drawSheet(t); } };
+    rf.onsubmit = e => { e.preventDefault();
+      const email = em.value.trim().toLowerCase(), name = nm.value.trim() || (people && people.get(email) || {}).n || '';
+      if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return say('Add their email.'), em.focus();
+      if (email === String(t.customer_email || '').toLowerCase()) { reqEdit = null; return drawSheet(t); }
+      reqEdit = null; t.customer_email = email; t.customer_name = name; draw(); queue(t, 'requester', { data: { email, name } }); };
+  }
+  box.querySelector('#tk-type').onchange = e => { t.work_in = e.target.value; t.work_by = 'tech'; rows.set(t.id, t); draw(); drawSheet(t); queue(t, 'type', { value: e.target.value }); };
+  box.querySelector('#tk-assign').onchange = e => { t.assignee_id = +e.target.value; t.assignee_name = (users.find(u => u.id === t.assignee_id) || {}).name || ''; draw(); queue(t, 'assign', { value: e.target.value }); };
+  // A photo alone is fine: the message then just says so
+  box.querySelector('#tk-msg').onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); (box.querySelector('#tk-reply') || box.querySelector('#tk-note')).click(); } };
+  box.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { if (compMode === b.dataset.mode) return; compMode = b.dataset.mode; drawSheet(rows.get(t.id) || t); const m = document.getElementById('tk-msg'); if (m) { m.focus(); m.setSelectionRange(m.value.length, m.value.length); } });
+  const sc = box.querySelector('#tk-split-c'), sm = box.querySelector('#tk-split-m');
+  if (sc && sm) { const shut = () => { sm.hidden = true; sc.setAttribute('aria-expanded', 'false'); };
+    sc.onclick = e => { e.stopPropagation(); sm.hidden = !sm.hidden; sc.setAttribute('aria-expanded', String(!sm.hidden)); };
+    sm.onclick = shut; sm.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); shut(); sc.focus(); } }; }
+  const msg = () => box.querySelector('#tk-msg').value.trim() || (shots.length ? (shots.length > 1 ? 'Photos attached.' : 'Photo attached.') : '');
+  const withShots = async (kind, body) => {
+    try { const photos = await upShots(); return queue(t, kind, { body, ...(photos.length ? { data: { photos } } : {}) }, true); }
+    catch (e) { alert("Couldn't upload the photo: " + e.message); }
+  };
+  const note = box.querySelector('#tk-note'); if (note) note.onclick = () => msg() && withShots('note', msg());
+  // Reply: goes out after 5 seconds unless you tap Undo (like Gmail)
+  const reply = box.querySelector('#tk-reply'), rclose = box.querySelector('#tk-replyclose');
+  const sendReply = close => {
+    const body = msg(); if (!body) return;
+    const held = shots.slice(), draftText = box.querySelector('#tk-msg').value;
+    box.querySelector('#tk-msg').value = ''; shots = []; shotsUI(box.querySelector('#tk-shots'));
+    undoSend(t, body, held, draftText, ccOf(t).list.slice(), close);
+  };
+  if (reply) reply.onclick = () => sendReply(false);
+  if (rclose) rclose.onclick = () => sendReply(true);
+  // Send later: pick a time; it waits in Northpoint and the relay sends it then
+  const lb = box.querySelector('#tk-later'); if (lb) lb.onclick = async () => {
+    const body = msg(); if (!body) { box.querySelector('#tk-msg').focus(); return; }
+    const pick = await pickTime(t); if (!pick) return;
+    const { at, then } = pick, cc = ccOf(t).list.slice();
+    try { const photos = await upShots(); await queue(t, 'reply', { body, send_at: at.toISOString(), ...(photos.length || cc.length ? { data: { ...(photos.length ? { photos } : {}), ...(cc.length ? { cc } : {}) } } : {}) }, true); }
+    catch (e) { return alert("Couldn't schedule it: " + e.message); }
+    takeIt(t);
+    if (then === 'pending' && t.status !== 'pending') setStatus(t, 'pending');
+  };
+  box.querySelectorAll('[data-later]').forEach(el => el.querySelectorAll('[data-lx]').forEach(b => b.onclick = async () => {
+    const a = acts.get(+el.dataset.later); if (!a) return;
+    const { error } = await sb.from('ticket_actions').delete().eq('id', a.id).is('done_at', null);
+    if (error) return alert("Couldn't change it: " + error.message);
+    const { data: still } = await sb.from('ticket_actions').select('id').eq('id', a.id).maybeSingle();
+    if (still) return alert('Too late: it already went out.');
+    acts.delete(a.id);
+    if (b.dataset.lx === 'now') await queue(t, 'reply', { body: a.body, ...(a.data ? { data: a.data } : {}) });
+    else { drawSheet(rows.get(t.id) || t); if (b.dataset.lx === 'edit') { const m = document.getElementById('tk-msg'); if (m) { m.value = a.body || ''; m.focus(); } } }
+  }));
+}
+// ── Send later ──
+const isLater = a => a.send_at && !a.done_at && !a.error;
+const whenTxt = iso => { const d = new Date(iso), today = new Date(), tm = new Date(Date.now() + 864e5);
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === today.toDateString() ? `today, ${time}` : d.toDateString() === tm.toDateString() ? `tomorrow, ${time}` : `${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}, ${time}`; };
+// The next workday at the start of business hours (Settings > Business hours)
+const nextOpen = (from = new Date()) => { const d = new Date(from); d.setHours(NP_HOURS.start, 0, 0, 0); if (d <= from) d.setDate(d.getDate() + 1);
+  while (!NP_HOURS.days.includes(d.getDay())) d.setDate(d.getDate() + 1); return d; };
+const localInput = d => { const p = x => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+function pickTime(t) {
+  return new Promise(done => {
+    const a = nextOpen(), b = nextOpen(a);
+    const el = document.createElement('div'); el.className = 'np-ask';
+    el.innerHTML = `<div class="np-ask-box tk-pick" role="dialog" aria-modal="true" aria-labelledby="tk-pick-t"><h3 id="tk-pick-t">Send to ${npEsc((t.customer_name || t.customer_email || 'them').split(' ')[0])} later</h3>
+      <div class="tk-pick-then"><span>Then</span><div class="tk-seg" role="radiogroup" aria-label="Ticket status"><button type="button" role="radio" aria-checked="true" class="on" data-then="pending"${npTipAttr('Off the Active list now. The reply still goes out at the time you picked.')}>Pending</button><button type="button" role="radio" aria-checked="false" data-then="active">Keep Active</button></div></div>
+      <div class="tk-pick-q">${[a, b].map(d => `<button type="button" class="pol-btn" data-at="${d.toISOString()}">${npEsc(whenTxt(d))}</button>`).join('')}</div>
+      <label class="tk-pick-c"><span>Or pick a time</span><input class="pol-in" type="datetime-local" min="${localInput(new Date())}" value="${localInput(a)}"></label>
+      <div class="np-ask-btns"><button type="button" class="pol-btn" data-x>Cancel</button><button type="button" class="pol-btn primary" data-go>Schedule</button></div></div>`;
+    let then = 'pending';
+    el.querySelectorAll('[data-then]').forEach(x => x.onclick = () => { then = x.dataset.then; el.querySelectorAll('[data-then]').forEach(y => { y.classList.toggle('on', y === x); y.setAttribute('aria-checked', y === x); }); });
+    const end = d => { el.remove(); done(d ? { at: d, then } : null); };
+    el.querySelectorAll('[data-at]').forEach(x => x.onclick = () => end(new Date(x.dataset.at)));
+    el.querySelector('[data-x]').onclick = () => end(null);
+    el.querySelector('[data-go]').onclick = () => { const v = el.querySelector('input').value, d = v && new Date(v); if (!d || isNaN(d) || d < new Date()) { el.querySelector('input').focus(); return; } end(d); };
+    el.onclick = e => { if (e.target === el) end(null); };
+    el.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); end(null); } };
+    document.body.appendChild(el); el.querySelector('[data-at]').focus();
+  });
+}
+// Replies show in the conversation straight away (faded) while Undo is up. Nothing greys the screen.
+// Once sent, the bar offers Pending / Close for a few seconds; ignore it and the ticket stays Active.
+// outbox: replies sent from this screen that the next sync hasn't brought back yet
+const outboxes = new Map();
+// CC on replies. Starts with whoever the customer copied on their latest email (not IT, not them).
+const ccs = new Map();
+const ccOf = t => {
+  if (!ccs.has(t.id)) {
+    ccs.set(t.id, { list: npCcList(t, me), open: false });
+  }
+  return ccs.get(t.id);
+};
+const ccRow = t => { const c = ccOf(t); if (!c.open && !c.list.length) return '';
+  return `<div class="tk-cc"><span class="tk-cc-l">CC</span>${c.list.map(e => `<span class="tk-cc-chip">${npEsc((people && people.get(e) || {}).n || e)}<button type="button" data-ccx="${npEsc(e)}" aria-label="Remove ${npEsc(e)}">×</button></span>`).join('')}<input id="tk-cc-in" type="email" list="tk-people" autocomplete="off" placeholder="${c.list.length ? 'Add another' : 'Their email'}"></div>`; };
+const ccWire = (box, t) => {
+  const c = ccOf(t), inp = box.querySelector('#tk-cc-in');
+  const go = box.querySelector('#tk-cc-go'); if (go) go.onclick = async () => { c.open = true; await loadPeople(); drawSheet(t); box.querySelector('#tk-cc-in')?.focus(); };
+  box.querySelectorAll('[data-ccx]').forEach(b => b.onclick = () => { c.list = c.list.filter(e => e !== b.dataset.ccx); drawSheet(t); box.querySelector('#tk-cc-in')?.focus(); });
+  if (!inp) return;
+  const add = () => { const vals = inp.value.split(/[,;\s]+/).map(v => v.trim().toLowerCase()).filter(Boolean);
+    const ok = vals.filter(v => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(v) && v !== String(t.customer_email || '').toLowerCase() && !c.list.includes(v));
+    if (!ok.length) return false; c.list.push(...ok); drawSheet(t); box.querySelector('#tk-cc-in')?.focus(); return true; };
+  inp.onkeydown = e => { if (e.key === 'Enter' || e.key === ',' || e.key === 'Tab' && inp.value.trim()) { if (add()) e.preventDefault(); else if (e.key === 'Enter') e.preventDefault(); }
+    else if (e.key === 'Backspace' && !inp.value && c.list.length) { c.list.pop(); drawSheet(t); box.querySelector('#tk-cc-in')?.focus(); }
+    else if (e.key === 'Escape' && !inp.value && !c.list.length) { e.stopPropagation(); c.open = false; drawSheet(t); } };
+  inp.onchange = () => { if (people && people.has(inp.value.trim().toLowerCase())) add(); };
+  inp.onblur = () => { if (inp.value.trim()) add(); };
+};
+const outbox = t => {
+  const list = (outboxes.get(t.id) || []).filter(o => !(o.sent && ((t.threads || []).some(h => h.by_type === 'tech' && h.type === 'message' && new Date(h.at) >= o.at - 60e3) || Date.now() - o.at > 3 * 60e3)));
+  outboxes.set(t.id, list); return list;
+};
+const redrawOpen = t => { if (openId === t.id) drawSheet(rows.get(t.id) || t); };
+// One reply waiting at a time; a second Reply sends the first straight away
+let pendingSend = null;
+// You replied to an unassigned ticket: it's yours now. A teammate's ticket stays theirs (helping out is normal).
+function takeIt(t) {
+  const cur = rows.get(t.id) || t; if (cur.assignee_id) return false;
+  const u = users.find(x => String(x.email || '').toLowerCase() === String(NP_CONFIG.user.email || '').toLowerCase()); if (!u) return false;
+  cur.assignee_id = u.id; cur.assignee_name = u.name; if (cur !== t) { t.assignee_id = u.id; t.assignee_name = u.name; }
+  draw(); if (openId === t.id) redrawOpen(cur);
+  queue(cur, 'assign', { value: String(u.id) });
+  return true;
+}
+function undoSend(t, body, held, draftText, cc = [], close = false) {
+  if (pendingSend) pendingSend.go();
+  const o = { body, at: Date.now(), sent: false };
+  outboxes.set(t.id, [o, ...(outboxes.get(t.id) || [])]); redrawOpen(t);
+  const first = npEsc((t.customer_name || t.customer_email || 'them').split(' ')[0]) + (cc.length ? ` + ${cc.length}` : '');
+  const bar = document.createElement('div'); bar.className = 'np-undo'; bar.setAttribute('role', 'status');
+  bar.innerHTML = `<span>Sending to ${first}${close ? ', then closing' : ''}…</span><button type="button">Undo</button><i></i>`;
+  document.body.appendChild(bar);
+  let after = null;
+  const out = () => { clearTimeout(after); bar.classList.add('out'); setTimeout(() => bar.remove(), 250); };
+  const done = () => { clearTimeout(timer); if (pendingSend === me_) pendingSend = null; };
+  const me_ = {
+    go: async () => {
+      done();
+      let sentId = null;
+      try { const photos = await npUploadPhotos(sb, held.map(x => x.file)); sentId = await queue(t, 'reply', { body, ...(photos.length || cc.length ? { data: { ...(photos.length ? { photos } : {}), ...(cc.length ? { cc } : {}) } } : {}) }); }
+      catch (e) { out(); outboxes.set(t.id, (outboxes.get(t.id) || []).filter(x => x !== o)); redrawOpen(t); alert("Couldn't send the reply: " + e.message); return; }
+      if (close && !sentId) { out(); outboxes.set(t.id, (outboxes.get(t.id) || []).filter(x => x !== o)); redrawOpen(t); alert("The reply didn't send, so the ticket is still open."); return; }
+      o.sent = true; const mine = takeIt(t); redrawOpen(t);
+      // Reply and close: the reply is what fixed it, so nothing to ask. The relay leaves it open if the reply fails.
+      if (close) {
+        const cur = rows.get(t.id) || t;
+        await queue(cur, 'note', { body: 'Resolution: ' + body });
+        bar.innerHTML = `<span>Sent to ${first} · closed</span>`; after = setTimeout(out, 3000);
+        andNext(cur, async () => { const big = closeJuice(cur); setStatus(cur, 'closed', { after: sentId }); if (big) await new Promise(r => setTimeout(r, 700)); await askSurvey(cur); }, 1200); return;
+      }
+      if (t.status !== 'active') { if (mine) { bar.innerHTML = `<span>Sent to ${first} · assigned to you</span>`; after = setTimeout(out, 3000); } else out(); return; }
+      // Same bar, now: Sent · Pending · Close
+      bar.innerHTML = `<span>Sent to ${first}${mine ? ' · assigned to you' : ''}</span><button type="button" data-st="pending">Pending</button><button type="button" data-st="closed">Close</button><i class="long"></i>`;
+      bar.querySelectorAll('button').forEach(b => b.onclick = () => { out(); const cur = rows.get(t.id) || t; andNext(cur, () => b.dataset.st === 'pending' ? setStatus(cur, 'pending') : closeWithNote(cur), b.dataset.st === 'pending' ? 350 : 900); });
+      after = setTimeout(out, 6000);
+    },
+  };
+  const timer = setTimeout(me_.go, 5000);
+  bar.querySelector('button').onclick = () => {
+    done(); out();
+    outboxes.set(t.id, (outboxes.get(t.id) || []).filter(x => x !== o));
+    if (openId === t.id) { drawSheet(rows.get(t.id) || t); const m = document.getElementById('tk-msg'); if (m) m.value = draftText; shots = held; shotsUI(document.getElementById('tk-shots')); }
+  };
+  pendingSend = me_;
+}
+// ── Photos ──
+// Images are copied to Storage by the relay (f.path) and shown here; anything else links to FreeScout (works on the NACS network)
+const picUrl = new Map();
+const files = h => (h.files || []).length ? `<div class="tk-files">${h.files.map(f => f.path
+  ? `<button type="button" class="tk-pic" data-p="${npEsc(f.path)}" aria-label="${npEsc(f.name || 'Photo')}"><img alt="" ${picUrl.get(f.path) ? `src="${npEsc(picUrl.get(f.path))}"` : ''}></button>`
+  : /^https?:/.test(f.url || '') ? `<a href="${npEsc(f.url)}" target="_blank" rel="noopener">${npEsc(f.name || 'Attachment')}</a>` : '').join('')}</div>` : '';
+async function pics(box) {
+  const want = [...new Set([...box.querySelectorAll('.tk-pic')].map(b => b.dataset.p))].filter(p => !picUrl.has(p));
+  if (want.length) {
+    const { data } = await sb.storage.from('ticket-files').createSignedUrls(want, 3600);
+    (data || []).forEach(d => d.signedUrl && picUrl.set(d.path, d.signedUrl));
+  }
+  box.querySelectorAll('.tk-pic').forEach(b => { const u = picUrl.get(b.dataset.p); if (!u) return;
+    const img = b.querySelector('img'); if (img.getAttribute('src') !== u) img.src = u; b.onclick = () => window.open(u, '_blank', 'noopener'); });
+}
+const CAM = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+function shotsUI(el) {
+  if (!el) return;
+  el.innerHTML = shots.map((x, i) => `<span class="tk-shot"><img src="${x.url}" alt=""><button type="button" data-rm="${i}" aria-label="Remove photo">×</button></span>`).join('')
+    + (shots.length < 10 ? `<label class="tk-addshot"${npTipAttr('Take a photo or pick one. Up to 10. You can also paste or drop a screenshot.')}>${CAM}<span>Photo</span><input type="file" accept="image/*" multiple hidden></label>` : '')
+    + (shots.length < 10 && NP_CAN_SNAP ? `<button type="button" class="tk-addshot" data-snap${npTipAttr('Pick a screen or window and keep one picture of it.')}>${NP_ICON_SNAP}<span>Screenshot</span></button>` : '');
+  const sn = el.querySelector('[data-snap]');
+  if (sn) sn.onclick = async () => { const f = await npSnapScreen(); if (f && shots.length < 10) { shots.push({ file: f, url: URL.createObjectURL(f) }); shotsUI(el); } };
+  el.querySelector('input[type=file]')?.addEventListener('change', e => {
+    [...e.target.files].slice(0, 10 - shots.length).forEach(f => shots.push({ file: f, url: URL.createObjectURL(f) })); shotsUI(el); });
+  el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { shots.splice(+b.dataset.rm, 1); shotsUI(el); });
+}
+const upShots = () => npUploadPhotos(sb, shots.map(x => x.file));
+// Paste or drop a screenshot anywhere in the open ticket or New ticket
+npImagePaste(document.getElementById('sheetbox'), files => {
+  const el = document.querySelector('#sheetbox #tk-shots, #sheetbox #nf-shots'); if (!el) return;
+  files.slice(0, 10 - shots.length).forEach(f => shots.push({ file: f, url: URL.createObjectURL(f) })); shotsUI(el);
+});
+
+// ── New ticket: a tech opens one for someone. It reads in FreeScout as if they emailed in. ──
+async function newTicket() {
+  openId = 'new'; shots = []; newAct = null; confirmReply = false;
+  document.getElementById('sheet').hidden = false; document.body.classList.add('tk-noscroll');
+  const box = document.getElementById('sheetbox'), locs = (heart && heart.locations) || [];
+  box.innerHTML = `
+    <div class="tk-sh-head"><button type="button" class="tk-x" id="tk-close" aria-label="Close">←</button>
+      <div><div class="tk-sh-num">New ticket</div><h2 id="tk-title">Open a ticket for someone</h2></div></div>
+    <form class="tk-new" id="nf" novalidate>
+      <label><span>For</span><input class="pol-in" type="email" id="nf-email" list="tk-people" placeholder="Their email" autocomplete="off" required></label>
+      <label><span>Name</span><input class="pol-in" id="nf-name" placeholder="Optional" autocomplete="off"></label>
+      <label><span>CC</span><input class="pol-in" id="nf-cc" list="tk-people" placeholder="Optional. Emails, separated by commas" autocomplete="off"${npTipAttr('They get your message too, and stay copied on your replies.')}></label>
+      <label><span>Facility</span><select class="pol-in" id="nf-loc"><option value="">None</option>${locs.map(l => `<option value="${l.id}">${npEsc(l.name.split(' - ').slice(0, 2).join(' · '))}</option>`).join('')}</select></label>
+      <label><span>Subject</span><input class="pol-in" id="nf-subj" maxlength="200" required></label>
+      <label><span>Message</span><textarea class="pol-in" id="nf-body" rows="5" maxlength="9000" placeholder="Emailed to them from you, with the ticket number" required></textarea></label>
+      <div class="tk-new-row"><span class="tk-shots" id="nf-shots"></span><label class="tk-chk"><input type="checkbox" id="nf-me" checked> Assign to me</label><label class="tk-chk"${npTipAttr(`Nobody reported it, IT spotted it. ${NP_FOUND_DAYS} workdays to resolve instead of 5, kept out of Helpdesk metrics, tracked on its own page.`)}><input type="checkbox" id="nf-found"> Found by IT</label></div>
+      <p class="tk-new-msg" id="nf-msg" role="status"></p>
+      <div class="tk-btns"><button type="button" class="pol-btn" id="nf-cancel">Cancel</button><button type="submit" class="pol-btn primary" id="nf-go"${npTipAttr('They get your message by email, from you, with the ticket number. It counts as the first response.')}>Open ticket</button></div>
+    </form>`;
+  box.querySelector('#tk-close').onclick = box.querySelector('#nf-cancel').onclick = closeSheet;
+  shotsUI(box.querySelector('#nf-shots'));
+  const $ = id => box.querySelector('#' + id), say = (t, bad) => { $('nf-msg').textContent = t; $('nf-msg').classList.toggle('err', !!bad); };
+  // People who've had a ticket, for the email box
+  await loadPeople();
+  $('nf-email').onchange = () => { const p = people.get($('nf-email').value.trim().toLowerCase()); if (!p) return;
+    if (p.n && !$('nf-name').value) $('nf-name').value = p.n;
+    const l = p.f && locs.find(x => x.name === p.f); if (l && !$('nf-loc').value) $('nf-loc').value = String(l.id); };
+  $('nf').onsubmit = async e => {
+    e.preventDefault();
+    const email = $('nf-email').value.trim(), subject = $('nf-subj').value.trim(), body = $('nf-body').value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return say('Add their email.', 1), $('nf-email').focus();
+    if (!subject) return say('Add a subject.', 1), $('nf-subj').focus();
+    if (!body) return say('Add a message.', 1), $('nf-body').focus();
+    const cc = [...new Set($('nf-cc').value.split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean))];
+    const badCc = cc.find(x => !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(x));
+    if (badCc) return say(`"${badCc}" isn't an email.`, 1), $('nf-cc').focus();
+    $('nf-go').disabled = true; say(shots.length ? 'Uploading photos…' : 'Opening ticket…');
+    try {
+      const photos = await upShots();
+      say('Opening ticket…');
+      const { data, error } = await sb.from('ticket_actions').insert({ ticket_id: 0, kind: 'create', body,
+        data: { email, name: $('nf-name').value.trim(), subject, location: $('nf-loc').value, assign: $('nf-me').checked, photos, ...(cc.length ? { cc: cc.filter(x => x !== email.toLowerCase()) } : {}) } }).select().single();
+      if (error) throw error;
+      newAct = data.id; newFound = $('nf-found').checked; watchNew(data.id);
+    } catch (err) { say("Couldn't send: " + err.message, 1); $('nf-go').disabled = false; }
+  };
+}
+// The relay picks it up within seconds; open the new ticket when it's in
+function newDone(a) {
+  if (!a || a.id !== newAct || !a.done_at) return;
+  newAct = null;
+  const m = document.getElementById('nf-msg'), go = document.getElementById('nf-go');
+  if (a.error) { if (m) { m.textContent = "Couldn't open it: " + a.error; m.classList.add('err'); } else alert("Couldn't open it: " + a.error); if (go) go.disabled = false; return; }
+  const r = a.result || {}; shots = [];
+  if (newFound && r.id) { newFound = false; npFoundSet(r.id, true, me).then(ids => { found = ids; draw(); if (openId === r.id) drawSheet(rows.get(r.id)); }).catch(() => alert(`Ticket #${r.number} is open, but Found by IT didn't save. Mark it from the ticket.`)); }
+  if (r.photos && r.attached != null && r.attached < r.photos) alert(`Ticket #${r.number} is open, but only ${r.attached} of ${r.photos} photos attached. Add the rest as a note.`);
+  if (r.id) openTicket(r.id); else closeSheet();
+}
+function watchNew(id) {
+  let n = 0; const tick = async () => {
+    if (newAct !== id || ++n > 30) { if (newAct === id) { const m = document.getElementById('nf-msg'); if (m) m.textContent = 'Still waiting on the sync. It will show up in the list when it lands.'; } return; }
+    const { data } = await sb.from('ticket_actions').select('*').eq('id', id).maybeSingle();
+    if (data && data.done_at) newDone(data); else setTimeout(tick, 3000);
+  };
+  setTimeout(tick, 3000);
+}
+document.getElementById('tk-new').onclick = () => { if (NP_HOSTED && sb) newTicket(); };
+document.getElementById('tk-focus').onclick = startFocus;
+phonePlace();
+
+// Closing asks what fixed it: one line now saves digging later
+// Just replied (last hour, and they haven't written back)? Your reply is already in the box: keep it, edit it or clear it.
+function justReplied(t) {
+  const me = String(NP_CONFIG.user.email || '').toLowerCase();
+  const mine = [...(outboxes.get(t.id) || []).filter(o => o.sent).map(o => ({ at: o.at, body: o.body })),
+    ...(t.threads || []).filter(h => h.type === 'message' && h.by_type === 'tech' && String(h.email || '').toLowerCase() === me).map(h => ({ at: +new Date(h.at), body: h.body }))]
+    .sort((a, b) => b.at - a.at)[0];
+  return mine && Date.now() - mine.at < 36e5 && !(t.last_customer_at && +new Date(t.last_customer_at) > mine.at) ? String(mine.body || '').trim() : '';
+}
+// Focus: one ticket at a time, yours and unassigned, the one closest to losing a star first (Response before the
+// first reply, then Resolution). Close or Pending moves on, Skip passes it for this run, ← or Exit leaves.
+let focus = null;   // { skip: Set, done, left }
+function focusList() {
+  const mine = myId(), skip = focus ? focus.skip : new Set();
+  const left = t => { const w = t.first_response_at || t.tech_opened || isNR(t) ? 'resolution' : 'response', k = clockOf(t, w), ns = nextStar(t, w, k.el / 3600e3); return ns ? ns[0] * 3600e3 - k.el : Infinity; };
+  return [...rows.values()].filter(t => t.status === 'active' && !isFyi(t) && !skip.has(t.id) && (!t.assignee_id || t.assignee_id === mine))
+    .map(t => [t, left(t)]).sort((a, b) => (a[1] - b[1]) || (new Date(a[0].created_at) - new Date(b[0].created_at))).map(x => x[0].id);
+}
+// Focus is calm and unhurried: the page goes dark, Focus loads the next few tickets while it's dark, then the first one
+// fades up complete. Later tickets come from what's already loaded, so nothing fetches or redraws mid-fade.
+// Opacity and small moves only (no live blur, no scaling the page): smooth on slow machines too.
+const zenRM = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ZEN_IN = 'cubic-bezier(.22,1,.36,1)', ZEN_OUT = 'cubic-bezier(.45,0,.55,1)';
+const zenPre = new Map();   // ticket id -> when its full record was loaded
+const zenReady = id => zenPre.get(id) > Date.now() - 90e3;
+const zenWait = ms => new Promise(r => setTimeout(r, zenRM() ? 0 : ms));
+async function zenPrefetch(ids) {
+  const need = ids.filter(id => id != null && !zenReady(id));
+  if (!need.length) return;
+  try {
+    const [{ data: ts }, { data: as }] = await Promise.all([
+      sb.from('tickets').select('*').in('id', need),
+      sb.from('ticket_actions').select('*').in('ticket_id', need).order('id', { ascending: false }).limit(25 * need.length)]);
+    (ts || []).forEach(t => { rows.set(t.id, t); zenPre.set(t.id, Date.now()); });
+    (as || []).forEach(x => acts.set(x.id, x));
+  } catch {}
+}
+const zenBox = () => document.getElementById('sheetbox');
+const zenFade = (el, from, to, ms, ease) => el && !zenRM() ? el.animate([from, to], { duration: ms, easing: ease, fill: 'forwards' }).finished.catch(() => {}) : Promise.resolve();
+async function zenShow(id) {   // draw the ticket while invisible, then let it rise
+  const box = zenBox(); box.style.opacity = '0';
+  const keep = focus; await openTicket(id); focus = keep;
+  box.getAnimations().forEach(a => a.cancel()); box.scrollTo(0, 0); box.style.opacity = '';
+  if (!zenRM()) box.animate([{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 1, transform: 'none' }], { duration: 1400, easing: ZEN_IN });
+}
+function zenEnd(n) {
+  openId = null; const box = zenBox(); box.getAnimations().forEach(a => a.cancel()); box.style.opacity = '';
+  box.innerHTML = `<div class="tk-zen-end"><h2>All clear</h2><p>${n ? `${n} done in this run. ` : ''}Nothing of yours or unassigned is waiting.</p><button type="button" class="pol-btn primary" id="tk-zen-done">Done</button></div>`;
+  if (!zenRM()) box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1600, easing: ZEN_IN });
+  const d = box.querySelector('#tk-zen-done'); d.onclick = zenExit; setTimeout(() => d.focus(), 300);
+}
+let zenBusy = false;
+async function focusGo(exclude) {
+  if (zenBusy) return; zenBusy = true;
+  try {
+    const ids = focusList().filter(id => id !== exclude);
+    await zenFade(zenBox(), { opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-8px)' }, 600, ZEN_OUT);
+    if (!focus) return;
+    if (!ids.length) return zenEnd(focus.done);
+    focus.left = ids.length;
+    await zenPrefetch([ids[0]]);
+    if (!focus) return;
+    await zenShow(ids[0]);
+    zenPrefetch(ids.slice(1, 6));   // keep the next five ready
+  } finally { zenBusy = false; }
+}
+async function startFocus() {
+  if (zenBusy) return; zenBusy = true;
+  try {
+    focus = { skip: new Set(), done: 0, left: 0 };
+    const sh = document.getElementById('sheet'), box = zenBox();
+    if (sh.parentElement !== document.body) document.body.appendChild(sh);
+    const ids = focusList();
+    // Go dark: a quiet word while the first five load
+    box.getAnimations().forEach(a => a.cancel()); box.style.opacity = '';
+    box.innerHTML = `<div class="tk-zen-prep"><b>Focus</b><span>${ids.length ? `${ids.length} waiting` : ''}</span></div>`;
+    sh.classList.add('tk-zen'); document.body.classList.add('tk-zen-on', 'tk-noscroll'); sh.hidden = false;
+    const dark = zenFade(sh, { opacity: 0 }, { opacity: 1 }, 1400, ZEN_IN);
+    await Promise.all([dark, zenPrefetch(ids.slice(0, 5)), zenWait(1700)]);
+    sh.getAnimations().forEach(a => a.cancel());
+    if (!focus) return;
+    await zenFade(box, { opacity: 1 }, { opacity: 0 }, 700, ZEN_OUT);
+    if (!focus) return;
+    if (!ids.length) return zenEnd(0);
+    focus.left = ids.length;
+    await zenShow(ids[0]);
+    zenPrefetch(ids.slice(1, 6));
+  } finally { zenBusy = false; }
+}
+// Leaving: the card fades, then the dark lifts
+async function zenExit() {
+  const sh = document.getElementById('sheet');
+  if (!sh.classList.contains('tk-zen') || zenRM()) return closeSheet();
+  await zenFade(zenBox(), { opacity: 1 }, { opacity: 0 }, 600, ZEN_OUT);
+  if (!EMBED) await zenFade(sh, { opacity: 1 }, { opacity: 0 }, 1200, ZEN_OUT);   // embedded: the page around it lifts the dark
+  closeSheet(); sh.getAnimations().forEach(a => a.cancel()); zenBox().getAnimations().forEach(a => a.cancel());
+}
+function focusSkip() { if (!focus || openId == null) return; focus.skip.add(openId); focusGo(openId); }
+// After you close a ticket or set it Pending, the next one in the list opens (the one below, or above at the end)
+async function andNext(t, act, wait = 350) {
+  const ids = [...document.querySelectorAll('.tk-row')].map(b => +b.dataset.id), i = ids.indexOf(t.id);
+  const ok = await act(); if (ok === false || openId !== t.id) return;
+  if (focus) { focus.done++; return setTimeout(() => { if (focus && openId === t.id && !document.querySelector('.np-ask')) focusGo(t.id); }, wait); }
+  if (EMBED) return setTimeout(() => { if (openId === t.id && !document.querySelector('.np-ask')) closeSheet(); }, wait + 300);   // done here: back to Overview
+  if (i < 0) return;
+  const nxt = ids.slice(i + 1).concat(ids.slice(0, i).reverse()).find(id => id !== t.id && rows.get(id));
+  if (nxt != null) setTimeout(() => { if (openId === t.id && !document.querySelector('.np-ask')) moveTo(nxt, true); }, wait);
+}
+async function closeWithNote(t) {
+  const r = await npAsk({ title: 'What fixed it?', value: justReplied(t), input: 'What happened, what you did (optional)', buttons: [['', 'Cancel'], ['quiet', 'Close quietly', 0, 'Closes without emailing the customer. For old tickets and ones that were already done.'], ['close', 'Close ticket', 1, 'Your answer is saved on the ticket as a resolution note. Leave it blank to skip. ' + MODK + '+Enter closes.']] });
+  if (r.pick !== 'close' && r.pick !== 'quiet') return false;
+  if (r.value) await queue(t, 'note', { body: 'Resolution: ' + r.value });
+  if (r.pick === 'quiet') await queue(t, 'note', { body: 'Closed quietly: no reaction email.' });   // the relay skips the ask when it sees this
+  const big = closeJuice(t);
+  setStatus(t, 'closed');
+  if (r.pick === 'close') { if (big) await new Promise(r => setTimeout(r, 700)); await askSurvey(t); }
+  return true;
+}
+// The close moment (1/1): a stamp over the ticket, sized to what the close earned. Resolution stars are counted
+// at the first close, so a reopened ticket gets the plain stamp. 2 or 3 stars fly to your fire counter;
+// 3 on Resolution with 3 (or none due) on Response is the gold one. Plays over whatever opens next, never blocks.
+function closeJuice(t) {
+  const hd = document.querySelector('#sheetbox .tk-hd'); if (!hd || openId !== t.id) return false;
+  const s = stars(t), f = t.first_closed_at ? 0 : grade(bizNet(t, t.created_at, Date.now()) / 3600e3, isFound(t) ? [5 * DAYH(), NP_FOUND_DAYS * DAYH()] : STARS.fix);
+  const gold = f === 3 && (s.r === null || s.r === 3) && !t.reopened;
+  const r = hd.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + Math.min(r.height / 2, 170);
+  const st = document.createElement('div'); st.className = 'tk-stamp' + (gold ? ' gold' : ''); st.setAttribute('aria-hidden', 'true');
+  st.innerHTML = `<b>Closed</b>${f ? `<span>${'★'.repeat(f)}</span>` : ''}`;
+  st.style.left = cx + 'px'; st.style.top = cy + 'px';
+  document.body.appendChild(st); setTimeout(() => st.remove(), 1500);
+  const fire = document.querySelector('#fire-me'), fr = fire && fire.getBoundingClientRect();
+  const seen = fr && fr.width && fr.bottom > 0 && fr.top < innerHeight && !PHONE.matches;
+  if (f >= 2 && !matchMedia('(prefers-reduced-motion: reduce)').matches) for (let i = 0; i < f; i++) {
+    const k = document.createElement('i'); k.className = 'tk-flystar'; k.setAttribute('aria-hidden', 'true'); k.innerHTML = STAR(true);
+    k.style.left = cx + (i - (f - 1) / 2) * 26 + 'px'; k.style.top = cy + 34 + 'px'; document.body.appendChild(k);
+    const dx = seen ? fr.left + 18 - parseFloat(k.style.left) : (i - (f - 1) / 2) * 20, dy = seen ? fr.top + fr.height / 2 - parseFloat(k.style.top) : -70;
+    k.animate([{ transform: 'translate(-50%,-50%) scale(.4)', opacity: 0 }, { transform: 'translate(-50%,-50%) scale(1.25)', opacity: 1, offset: .25 },
+      { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(.55)`, opacity: seen ? 1 : 0 }], { duration: 850, delay: 260 + i * 90, easing: 'cubic-bezier(.5,0,.2,1)', fill: 'forwards' })
+      .finished.then(() => { k.remove(); if (seen && i === f - 1 && fire.isConnected) { fire.classList.remove('tk-pop'); void fire.offsetWidth; fire.classList.add('tk-pop'); } }).catch(() => k.remove());
+  }
+  setTimeout(() => fireMe(true), 20e3);   // the streak counts it once the relay has it
+  return true;
+}
+// Remote in: the requester's computer in NinjaOne (dataset ninja-devices, from the relay every 10 minutes).
+// Matched on the last signed-in user: their email's first part (ewolf), or first+last name (emilywolf, ewolf).
+let ninja = null, ninjaAt = 0;
+async function loadNinja() {
+  if (Date.now() - ninjaAt < 10 * 60e3 || !sb) return; ninjaAt = Date.now();
+  const { data } = await sb.from('datasets').select('data').eq('name', 'ninja-devices').maybeSingle();
+  ninja = data && data.data && Array.isArray(data.data.devices) ? data.data : null;
+  if (ninja && openId && rows.get(openId)) drawSheet(rows.get(openId));
+}
+// Remote in. Their computers are found by who signed in last, so the tip says that. One button for the best one
+// (online first), a caret for the rest, and a search for someone else's computer ("Outlook for Joshua", sent by Patricia).
+const devShort = n => String(n || '').replace(/\s*\([^)]*\)\s*$/, '').trim() || String(n || '');
+const devAgo = ms => !ms ? '' : Date.now() - ms < 36e5 ? 'just now' : Date.now() - ms < 864e5 ? `${Math.round((Date.now() - ms) / 36e5)}h ago` : `${Math.round((Date.now() - ms) / 864e5)}d ago`;
+const devUrl = d => `${ninja.base}/#/deviceDashboard/${d.id}/overview`;
+const devSort = (a, b) => (b.online - a.online) || ((b.seen || 0) - (a.seen || 0));
+let rmtOpen = null, rmtQ = '';
+function remoteHits(t) {
+  if (!ninja || !t.customer_email) return [];
+  const local = String(t.customer_email).toLowerCase().split('@')[0], parts = String(t.customer_name || '').toLowerCase().replace(/[^a-z ]/g, '').split(/\s+/).filter(Boolean);
+  const keys = new Set([local, parts.join(''), parts.length > 1 ? parts[0][0] + parts[parts.length - 1] : ''].filter(Boolean));
+  return ninja.devices.filter(d => d.user && keys.has(d.user)).sort(devSort).slice(0, 6);
+}
+const whoOf = t => String(t.customer_name || t.customer_email || 'Their').trim().split(/\s+/)[0];
+function remoteIn(t) {
+  loadNinja();
+  if (!ninja) return '';
+  const hits = remoteHits(t), d = hits[0], who = whoOf(t);
+  const caret = `<button type="button" class="tk-rmt-c" id="tk-rmt-c" aria-haspopup="true" aria-expanded="${rmtOpen === t.id}" aria-label="Pick a computer"${npTipAttr(hits.length > 1 ? `${who}'s other computers, or someone else's` : "Someone else's computer")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>`;
+  if (!d) return `<span class="tk-rmt-w"><button type="button" class="tk-remote none" id="tk-rmt-c" aria-haspopup="true"${npTipAttr(`No computer found for ${who}. Search for whose computer to open.`)}><i aria-hidden="true"></i>Remote in</button></span>`;
+  const tip = `${who}'s computer (they signed in last)${d.org ? ', ' + d.org : ''}. ${d.online ? 'Online now.' : `Offline, last seen ${devAgo(d.seen)}.`} Opens it in NinjaOne: click Remote Control there.`;
+  return `<span class="tk-rmt-w"><a class="tk-remote${d.online ? '' : ' off'}" href="${npEsc(devUrl(d))}" target="_blank" rel="noopener"${npTipAttr(tip)}><i aria-hidden="true"></i>Remote in <small>${npEsc(devShort(d.name))}${d.online ? '' : ' · offline'}</small></a>${caret}</span>`;
+}
+// Clicking Remote in puts a short "remoting in now" in the reply box, ready to send (sending it is what earns
+// the Response star). Only into an empty box; nothing is sent on its own.
+function remotePrefill(t) {
+  if (!t.customer_email) return;
+  let m = document.getElementById('tk-msg'); if (!m || m.value.trim()) return;
+  if (compMode !== 'reply') { compMode = 'reply'; drawSheet(rows.get(t.id) || t); m = document.getElementById('tk-msg'); if (!m) return; }
+  m.value = `Hi ${whoOf(t)}, I'm remoting in now to take a look.`;
+  m.classList.remove('tk-flash'); void m.offsetWidth; m.classList.add('tk-flash');
+}
+// The menu lives at the end of the sheet (the card clips), placed under the caret
+function remoteMenu(box, t) {
+  box.querySelector('#tk-rmt-m')?.remove();
+  box.querySelectorAll('.tk-rmt-w a.tk-remote').forEach(a => a.addEventListener('click', () => remotePrefill(t)));
+  const btn = box.querySelector('#tk-rmt-c'); if (!btn) return;
+  const close = () => { rmtOpen = null; rmtQ = ''; box.querySelector('#tk-rmt-m')?.remove(); btn.setAttribute('aria-expanded', 'false'); };
+  btn.onclick = e => { e.preventDefault(); if (rmtOpen === t.id) return close(); rmtOpen = t.id; remoteMenu(box, t); box.querySelector('#tk-rmt-q')?.focus(); };
+  if (rmtOpen !== t.id) return;
+  btn.setAttribute('aria-expanded', 'true');
+  const hits = remoteHits(t), who = whoOf(t);
+  const row = d => `<a class="tk-rmt-row${d.online ? '' : ' off'}" href="${npEsc(devUrl(d))}" target="_blank" rel="noopener"><i aria-hidden="true"></i><b>${npEsc(devShort(d.name))}</b><span>${d.online ? 'Online' : 'Offline · ' + npEsc(devAgo(d.seen))}${(x => x ? ' · ' + npEsc(x) : '')((String(d.name).match(/\(([^)]+)\)\s*$/) || [])[1] || String(d.login || '').split('\\').pop())}</span></a>`;
+  const m = document.createElement('div'); m.className = 'tk-rmt-m'; m.id = 'tk-rmt-m'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Remote in');
+  m.innerHTML = `${hits.length ? `<div class="tk-rmt-h">${npEsc(who)}'s computers <small>by last sign-in</small></div>${hits.map(row).join('')}` : ''}
+    <div class="tk-rmt-h">Someone else's computer</div><input class="pol-in" id="tk-rmt-q" placeholder="Name or computer" autocomplete="off" value="${npEsc(rmtQ)}"><div id="tk-rmt-r"></div>`;
+  box.appendChild(m);
+  const r = btn.getBoundingClientRect(); m.style.top = Math.round(r.bottom + 6) + 'px'; m.style.left = Math.round(Math.min(Math.max(8, r.right - m.offsetWidth), innerWidth - m.offsetWidth - 8)) + 'px';
+  const q = m.querySelector('#tk-rmt-q'), out = m.querySelector('#tk-rmt-r');
+  const find = () => { rmtQ = q.value; const s = q.value.trim().toLowerCase().replace(/\s+/g, ''); if (s.length < 2) { out.innerHTML = ''; return; }
+    const f = ninja.devices.filter(d => [d.name, d.user, d.login].some(x => String(x || '').toLowerCase().replace(/\s+/g, '').includes(s))).sort(devSort).slice(0, 8);
+    out.innerHTML = f.length ? f.map(row).join('') : '<p class="tk-rmt-none">No computer matches.</p>'; };
+  q.oninput = find; find();
+  m.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); btn.focus(); } };
+  m.onclick = e => { if (e.target.closest('a')) { close(); remotePrefill(t); } };
+  box.addEventListener('scroll', close, { once: true });
+}
+// Small menus in the open ticket (send menu, triage ···) close on a tap anywhere else
+document.addEventListener('click', e => { document.querySelectorAll('.tk-split-m:not([hidden]), .tk-tri-m:not([hidden])').forEach(m => { if (!m.parentElement.contains(e.target)) { m.hidden = true; m.parentElement.querySelector('[aria-expanded]')?.setAttribute('aria-expanded', 'false'); } }); });
+document.addEventListener('click', e => { if (rmtOpen && !e.target.closest('#tk-rmt-m, #tk-rmt-c')) { rmtOpen = null; rmtQ = ''; document.getElementById('tk-rmt-m')?.remove(); document.getElementById('tk-rmt-c')?.setAttribute('aria-expanded', 'false'); } });
+const askSurvey = t => npAskSurvey(t);   // the satisfaction survey question, shared (app.js)
+const setStatus = (t, st, data) => { t.status = st; draw(); if (openId === t.id) { stEdge(t); stPaint(t); } return queue(t, 'status', { value: st, ...(data ? { data } : {}) }); };
+// Who a ticket can be for: the company directory (Google Workspace, from tools/pull_directory.py), then anyone who's had a ticket
+async function loadPeople() {
+  if (people) return;
+  const [dir, { data }] = await Promise.all([npStoreGet('directory'), sb.from('tickets').select('customer_name,customer_email').order('updated_at', { ascending: false }).limit(2000)]);
+  people = new Map();
+  ((dir && dir.people) || []).forEach(p => people.set(p.e, { n: p.n || '', t: p.t || '', f: p.f || '' }));
+  (data || []).forEach(r => { const e = String(r.customer_email || '').toLowerCase(); if (e && !people.has(e)) people.set(e, { n: r.customer_name || '', t: '', f: '' }); });
+  document.getElementById('tk-people').innerHTML = [...people].filter(([e]) => !users.some(u => u.email === e))
+    .map(([e, p]) => `<option value="${npEsc(e)}">${npEsc([p.n, p.t, p.f && loc(p.f)].filter(Boolean).join(' · '))}</option>`).join('');
+}
+async function queue(t, kind, fields, clear) {
+  const { data, error } = await sb.from('ticket_actions').insert({ ticket_id: t.id, kind, ...fields }).select().single();
+  if (error) { acts.set('e' + Date.now(), { id: Date.now(), ticket_id: t.id, kind, value: fields.value, error: error.message, done_at: new Date().toISOString() }); }
+  else acts.set(data.id, data);
+  if (clear && !error) { const m = document.getElementById('tk-msg'); if (m) m.value = ''; shots = []; }
+  if (!error && kind === 'status' && fields.value === 'closed' && !(fields.data && fields.data.bots)) closedMoment(t);
+  if (openId === t.id) drawSheet(rows.get(t.id) || t);
+  return error ? null : data.id;
+}
+// A small moment when you close a ticket: a check that draws itself and today's count. The stars land when the sync does.
+function closedMoment(t) {
+  const day = new Date().toDateString(); let c = { day, n: 0 };
+  try { const p = JSON.parse(localStorage.getItem('np-closed-today') || '{}'); if (p.day === day) c = p; } catch {}
+  c.n++; try { localStorage.setItem('np-closed-today', JSON.stringify(c)); } catch {}
+  document.querySelectorAll('.tk-moment').forEach(x => x.remove());
+  const el = document.createElement('div'); el.className = 'tk-moment'; el.setAttribute('role', 'status');
+  el.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3 3 6-6.5"/></svg><span>Closed #${npEsc(t.number)}</span><small>${c.n} today</small>`;
+  document.body.appendChild(el); setTimeout(() => el.classList.add('out'), 2600); setTimeout(() => el.remove(), 3200);
+}
+document.getElementById('sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
+// Swipe right on an open ticket to go back to the list (phones)
+(() => {
+  const box = document.getElementById('sheetbox'); let x0 = null, y0 = 0, dx = 0, sideways = null;
+  box.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1 || e.target.closest('textarea, input, select, .tk-pics, .tk-files')) { x0 = null; return; }
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; sideways = null; box.style.transition = '';
+  }, { passive: true });
+  box.addEventListener('touchmove', e => {
+    if (x0 === null) return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (sideways === null && Math.abs(mx) + Math.abs(my) > 10) sideways = Math.abs(mx) > Math.abs(my) * 1.5 && mx > 0;
+    if (!sideways) return;
+    dx = Math.max(0, mx); box.style.transform = `translateX(${dx}px)`;
+  }, { passive: true });
+  box.addEventListener('touchend', () => {
+    if (x0 === null || !sideways) { x0 = null; return; }
+    x0 = null; box.style.transition = 'transform .2s ease';
+    if (dx > Math.min(120, innerWidth * .3)) { box.style.transform = 'translateX(100%)'; setTimeout(() => { closeSheet(); box.style.transition = ''; box.style.transform = ''; }, 200); }
+    else box.style.transform = '';
+  });
+})();
+document.addEventListener('keydown', e => { const sh = document.getElementById('sheet'); if (e.key !== 'Escape' || document.querySelector('.np-ask')) return;
+  if (sh.classList.contains('tk-zen') && !sh.hidden) zenExit(); else if (openId) closeSheet(); });
+// Keys, like Gmail: j/k next and previous ticket, o or Enter opens, u back to the list, r reply, e close, p pending, / search, ? the list
+const KEYS = [['j', 'Up the list'], ['k', 'Down the list'], ['o', 'Open'], ['u', 'Back to the list'], ['r', 'Write a reply'], [MODK + ' Enter', 'Send the reply'], ['e', 'Close the ticket'], ['p', 'Pending'], ['b', 'Begin the workflow'], ['f', 'Focus: one ticket at a time'], ['s', 'Skip (in Focus)'], ['/', 'Search'], ['?', 'These keys']];
+function keysHelp() {
+  if (document.querySelector('.np-ask')) return;
+  const el = document.createElement('div'); el.className = 'np-ask';
+  el.innerHTML = `<div class="np-ask-box tk-keys" role="dialog" aria-modal="true" aria-labelledby="tk-keys-t"><h3 id="tk-keys-t">Keyboard</h3>
+    <dl>${KEYS.map(([k, l]) => `<dt><kbd>${k}</kbd></dt><dd>${l}</dd>`).join('')}</dl>
+    <div class="np-ask-btns"><button type="button" class="pol-btn primary" data-x>Done</button></div></div>`;
+  const end = () => el.remove();
+  el.querySelector('[data-x]').onclick = end; el.onclick = e => { if (e.target === el) end(); };
+  el.onkeydown = e => { if (e.key === 'Escape' || e.key === '?') { e.stopPropagation(); e.preventDefault(); end(); } };
+  document.body.appendChild(el); el.querySelector('[data-x]').focus();
+}
+function moveTo(id, open) {
+  cursor = id;
+  document.querySelectorAll('.tk-row').forEach(b => b.classList.toggle('tk-cur', +b.dataset.id === id));
+  const row = document.querySelector(`.tk-row[data-id="${id}"]`);
+  if (row) row.scrollIntoView({ block: 'nearest' });
+  if (open) openTicket(id); else if (row) row.focus({ preventScroll: true });
+}
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+  if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+  if (document.querySelector('.np-ask')) return;
+  const ids = [...document.querySelectorAll('.tk-row')].map(b => +b.dataset.id);
+  const open = typeof openId === 'number' ? openId : null, t = open && rows.get(open);
+  const at = ids.indexOf(open ?? cursor), step = d => { if (!ids.length) return;
+    const i = at >= 0 ? Math.min(ids.length - 1, Math.max(0, at + d))
+      : lastAt >= 0 ? Math.min(ids.length - 1, Math.max(0, d > 0 ? lastAt : lastAt - 1))   // the one you were on left the list: carry on from its spot
+      : (d > 0 ? 0 : ids.length - 1);
+    if (ids[i] !== (open ?? cursor) || at < 0) { lastAt = i; moveTo(ids[i], open != null); } };
+  if (at >= 0) lastAt = at;
+  const k = e.key, go = fn => { e.preventDefault(); fn(); };
+  if (k === 'j') go(() => step(-1));        // j up the list, k down, whatever the sort
+  else if (k === 'k') go(() => step(1));
+  else if ((k === 'o' || k === 'Enter') && open == null && cursor && ids.includes(cursor)) go(() => moveTo(cursor, true));
+  else if (k === 'u' && open != null) go(() => { closeSheet(); moveTo(open, false); });
+  else if (k === 'r' && t) go(() => { const m = document.getElementById('tk-msg'); if (m) { m.focus(); m.scrollIntoView({ block: 'center' }); } });
+  else if (k === 'e' && t && t.status !== 'closed') go(() => andNext(t, () => closeWithNote(t), 900));
+  else if (k === 'p' && t && t.status !== 'pending') go(() => andNext(t, () => setStatus(t, 'pending')));
+  else if (k === 'b' && open != null) { const b = document.querySelector('#sheetbox .tk-begin'); if (b) go(() => b.click()); }
+  else if (k === '/' && open == null) go(() => document.getElementById('q')?.focus());
+  else if (k === 'f' && open == null) go(startFocus);
+  else if (k === 's' && focus && open != null) go(focusSkip);
+  else if (k === '?') go(keysHelp);
+});
+document.getElementById('q').oninput = () => { shown = 100; draw(); };
+
+(async () => {
+  if (!NP_HOSTED) { document.getElementById('list').innerHTML = '<p class="note">Tickets show on the hosted site (northpoint.nacsi.co).</p>'; return; }
+  sb = await npSb();
+  [facs] = await Promise.all([npData('facilities'), npHoursLoad()]);
+  const { data: s } = await sb.auth.getSession();
+  me = String(s?.session?.user?.email || '').toLowerCase();
+  found = await npFoundLoad(); NR = await npNoReplyLoad(); await loadSeen(); await loadExec(); loadVip();
+  await loadOrders().catch(() => {});
+  OFFCHK = await npOffChecks();
+  await loadOffs().catch(() => {});
+  FLOWS = await npFlows(); await loadFlows().catch(() => {});
+  if (document.getElementById('bots-n')) sb.from('bot_tickets').select('id', { count: 'exact', head: true }).not('from_email', 'in', `(${NP_SEC_SENDERS.map(x => `"${x}"`).join(',')})`).then(({ count }) => { if (count) document.getElementById('bots-n').textContent = count; });
+  await loadHeart(); drawVip();   // the strip's "yours" needs the tech list (myId), which loads here
+  if (!EMBED) { await load(); drawMine(); }   // embedded: one ticket, not the whole list
+  work = await npStoreGet('work');
+  if (P.get('open')) openTicket(+P.get('open'));
+  else if (![...P.keys()].length) npCheckins().then(npWrapStart);   // came in for the list, not one ticket
+  else if (P.get('n')) {   // by ticket number, from Open Work and Overview
+    const hit = [...rows.values()].find(r => String(r.number) === P.get('n'))
+      || (await sb.from('tickets').select('id').eq('number', +P.get('n')).maybeSingle()).data;
+    if (hit) { const pend = openTicket(hit.id); if (EMBED) { await pend; npEmbedSay('ready'); } }
+    else if (EMBED) npEmbedSay('missing');
+    else window.open(`http://freescout.nahc.com/search?q=${encodeURIComponent(P.get('n'))}`, '_blank');
+  }
+  if ([...P.keys()].length && !EMBED) npWrapStart();   // waits until the ticket is closed
+  if (EMBED) {   // kept warm by Overview: it asks for a ticket, the sheet is up at once and fills in
+    addEventListener('message', async e => {
+      if (e.origin !== location.origin || e.source !== parent || !e.data || e.data.np !== 'open') return;
+      let id = +e.data.id || null;
+      if (!id && e.data.n) id = ((await sb.from('tickets').select('id').eq('number', +e.data.n).maybeSingle()).data || {}).id;
+      if (!id) return npEmbedSay('missing');
+      openTicket(id); npEmbedSay('ready');
+    });
+    npEmbedSay('standby');
+  }
+  inboxMode();
+  sb.channel('helpdesk')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, p => {
+      if (p.eventType === 'DELETE') rows.delete(p.old.id); else rows.set(p.new.id, p.new);
+      if (VIP.size) { clearTimeout(window._vipT); window._vipT = setTimeout(loadVip, 1500); }
+      draw(); if (openId && rows.get(openId) && (p.new || {}).id === openId) { drawSheet(rows.get(openId)); markSeen(openId); }
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'ticket_actions' }, p => {
+      if (p.new && p.new.id) acts.set(p.new.id, p.new);
+      if (p.new && p.new.id === newAct) newDone(p.new);
+      if (openId && p.new && p.new.ticket_id === openId) drawSheet(rows.get(openId));
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'offboards' }, () => {
+      clearTimeout(window._ofT); window._ofT = setTimeout(async () => { await loadOffs(); drawMine(); draw(); if (openId && rows.get(openId)) drawSheet(rows.get(openId)); }, 400);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'ticket_flows' }, () => {
+      clearTimeout(window._flT); window._flT = setTimeout(async () => { await loadFlows(); draw(); if (openId && rows.get(openId)) drawSheet(rows.get(openId)); }, 400);
+    })
+    .subscribe();
+  setInterval(loadHeart, 30e3);
+  setInterval(() => { const l = document.getElementById('tk-live'); if (l && openId && rows.get(openId)) l.innerHTML = tray(rows.get(openId), true); }, 1000);   // live clock in the open ticket
+  setInterval(() => { draw(); drawSync(); drawVip(); }, 60e3);
+  addEventListener('beforeunload', e => { if (pendingSend) { e.preventDefault(); e.returnValue = ''; } });   // a reply is still in its undo window   // keep the "ago" labels honest
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadHeart(); load(); } });   // phone wakes up
+  npPullRefresh(() => Promise.all([loadHeart(), load()]), () => !openId);
+})();
+
+</script>
+</body>
+</html>

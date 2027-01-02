@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IT Team · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css?v=0c93cfac">
+<link rel="stylesheet" href="/assets/hub.css?v=901a71a8">
+<link rel="stylesheet" href="/assets/v2.css?v=9a5fbc62">
+
+<script>window.NP_MAIL_V = "f0e886ee";</script>
+<script src="/assets/app.js?v=cc2daf2c"></script>
+<script src="/assets/auth.js?v=6dfe6e2c"></script>
+<script src="/assets/card.js?v=bbe4ccd2"></script>
+<script src="/assets/looks.js?v=d4997c09"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div id="head"></div>
+      <div class="tm-grid animate-3" id="grid"></div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+npShell('team');
+
+document.getElementById('head').innerHTML = npHead({ title: 'IT Team', desc: "Who's on deck." });
+// Read-only here. The list, titles, contractor or employee, and colors are edited in Settings › People.
+if (npCan(NP_OWNER)) document.getElementById('np-ph-tools').insertAdjacentHTML('beforeend', `<div class="mt-row"><a class="mt-btn" href="/settings/#people">Edit the team<span class="mt-arr" aria-hidden="true">→</span></a></div>`);
+(async () => {
+  const [ppl, staff, groups, redits] = await Promise.all([npPeople(), npData('it_staff'), npData('roles'), npStoreGet('roles-edits')]);
+  const count = p => { const first = p.name.split(' ')[0], mine = v => v && (v === p.name || v === first); let owns = 0, backs = 0;
+    (groups || []).forEach(g => g.items.forEach(it => { const e = (redits || {})[g.group + '|' + it.name] || {};
+      if (mine(e.owner !== undefined ? e.owner : it.owner)) owns++; if (mine(e.backup !== undefined ? e.backup : it.backup)) backs++; })); return { owns, backs }; };
+  const rows = ppl.map(p => ({ ...p, ...count(p), base: ((staff || []).find(x => x.name === p.name) || {}).base || '' })).sort((a, b) => b.owns - a.owns || a.name.localeCompare(b.name));
+  document.getElementById('grid').innerHTML = rows.map(p => `<div class="tm-card">
+    <div class="tm-top"><span class="role-av tm-av" style="background:${npEsc(p.color)}">${npInitials(p.name)}</span>
+      <div><b>${npEsc(p.name)}${p.kind === 'contractor' ? ' <span class="pill closed">Contractor</span>' : ''}</b><small>${npEsc(p.title || '—')}${p.base ? ' · ' + npEsc(p.base) : ''}</small></div></div>
+    <div class="tm-facts"><span><b>${p.owns}</b> owns</span><span><b>${p.backs}</b> backup</span></div></div>`).join('');
+})();
+
+</script>
+</body>
+</html>

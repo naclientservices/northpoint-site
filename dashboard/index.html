@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview · Northpoint</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Northpoint">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/assets/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/northpoint.css?v=0c93cfac">
+<link rel="stylesheet" href="/assets/hub.css?v=901a71a8">
+<link rel="stylesheet" href="/assets/v2.css?v=9a5fbc62">
+<link rel="stylesheet" href="/assets/play.css?v=213abfa2">
+<script>window.NP_MAIL_V = "f0e886ee";</script>
+<script src="/assets/app.js?v=cc2daf2c"></script>
+<script src="/assets/auth.js?v=6dfe6e2c"></script>
+<script src="/assets/card.js?v=bbe4ccd2"></script>
+<script src="/assets/looks.js?v=d4997c09"></script>
+<script>npRequireAuth();</script>
+</head>
+<body>
+<div class="layout">
+  <div id="rail-mount"></div>
+  <div class="main">
+    <header class="topbar"></header>
+    <div class="content">
+
+      <div class="ov2" id="ov2">
+        <header class="ov2-hd animate-1">
+          <div class="ov2-hd-l">
+            <h1 class="ov2-hi" id="ov-hi"></h1>
+            <p class="ov2-date" id="ov-date"></p>
+            <p class="ov2-first" id="ov-first" role="status" aria-live="polite"></p>
+          </div>
+          <div class="ov2-crewbar">
+            <button type="button" class="ov2-in" id="ov-in" hidden>I'm in</button>
+            <form class="ov2-focus" id="ov-focus" hidden><input id="ov-focus-in" maxlength="120" placeholder="Today I'm on..." aria-label="What you're on today" autocomplete="off"><button class="ov2-btn" type="submit">Set</button></form>
+            <div class="ov2-stack" id="ov-stack" role="group" aria-label="Crew"></div>
+          </div>
+        </header>
+
+        <section class="ov2-card ov2-run animate-2" id="ov-run" aria-labelledby="ov-run-t">
+          <div class="ov2-h2"><h2 id="ov-run-t">Today's run</h2><span class="n" id="ov-run-n"></span><div class="ov2-week" id="ov-week"></div></div>
+          <div class="ov2-arcwrap" id="ov-arcwrap">
+            <svg id="ov-arc" viewBox="0 0 1200 226" role="img" aria-label="Today's checkpoints along the workday">
+              <line class="ov2-horizon" x1="0" x2="1200" y1="176" y2="176"/>
+              <path id="ov-pbase" class="ov2-a-base" d="M 30 176 C 330 -50, 870 -50, 1170 176"/>
+              <path id="ov-ppast" class="ov2-a-past" d="M 30 176 C 330 -50, 870 -50, 1170 176"/>
+              <path class="ov2-a-gold" d="M 30 176 C 330 -50, 870 -50, 1170 176"/>
+              <g id="ov-nodes"></g>
+              <g id="ov-now" class="ov2-now"><circle class="ring" r="5"/><circle class="dot" r="4.5"/></g>
+            </svg>
+            <div id="ov-lbls"></div>
+          </div>
+          <div class="ov2-plist" id="ov-plist"></div>
+          <div class="ov2-foot"><span id="ov-foot-l"></span><span id="ov-foot-r"></span></div>
+        </section>
+
+        <section class="ov2-band animate-3" id="ov-band" hidden aria-label="This week"></section>
+
+        <div class="ov2-grid animate-3">
+          <section class="ov2-card ov2-pad" id="ov-line" aria-label="The line"></section>
+          <aside class="ov2-card ov2-pad"><div id="ov-crew"></div><div class="ov2-good" id="ov-good"></div></aside>
+        </div>
+
+        <section class="ov-yours animate-4" id="yours" hidden></section>
+        <section class="animate-4" id="np-play" aria-label="Play"></section>
+      </div>
+
+    </div>
+  </div>
+</div>
+<script src="/assets/fire.js?v=39c534bb"></script><script src="/assets/overview.js?v=dc9ca82d"></script><script src="/assets/play-bank.js?v=5f2e1e66"></script><script src="/assets/play.js?v=d595d2f7"></script>
+<script>
+npShell(null);
+
+// The team's run: assets/overview.js (crew, checkpoints, Monday and Friday bands, the line, good things)
+ovStart();
+// Yours: what's on your plate and what you got done this week. Every tech sees their own; nobody sees anyone else's here.
+async function drawYours() {
+  if (typeof NP_HOSTED === 'undefined' || !NP_HOSTED) return;
+  try {
+    const sb = await npSb(), me = String(NP_CONFIG.user.email || '').toLowerCase();
+    const { data: ds } = await sb.from('datasets').select('data').eq('name', 'tickets-sync').maybeSingle();
+    const u = (((ds && ds.data && ds.data.users) || []).find(x => String(x.email || '').toLowerCase() === me));
+    if (!u) return;
+    const mon = new Date(); mon.setHours(0, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+    const [openR, doneR] = await Promise.all([
+      sb.from('tickets').select('id,status,last_customer_at,last_activity_at,created_at,fyi').eq('assignee_id', u.id).in('status', ['active', 'pending']).limit(500),
+      sb.from('tickets').select('id,rating,rating_face,rating_note,customer_name,closed_at').eq('assignee_id', u.id).eq('status', 'closed').gte('closed_at', mon.toISOString()).limit(500)]);
+    const open = openR.data || [], done = doneR.data || [];
+    const waiting = open.filter(t => t.status === 'active' && !t.fyi && t.last_customer_at && new Date(t.last_customer_at) >= new Date(t.last_activity_at || t.created_at) - 2000).length;
+    const thanks = done.filter(t => +t.rating >= 4), last = thanks.filter(t => t.rating_note).sort((a, b) => String(b.closed_at).localeCompare(String(a.closed_at)))[0];
+    const n = (v, l, href, tip) => `<a class="ov-y-n" href="${href}"${tip ? npTipAttr(tip) : ''}><b>${v}</b><span>${l}</span></a>`;
+    const el = document.getElementById('yours');
+    el.innerHTML = `<div class="ov-y-h">Yours</div><div class="ov-y-row">
+      ${n(open.length, 'open', '/helpdesk/?who=mine&y=open', 'Active and Pending tickets assigned to you.')}
+      ${n(waiting, 'waiting on you', '/helpdesk/?who=mine&y=wait', 'Yours where the requester has the last word.')}
+      ${n(done.length, 'cleared this week', '/helpdesk/?who=mine&st=closed&y=week', 'Your tickets closed since Monday.')}
+      ${n(thanks.length ? `${thanks.length} ${[...new Set(thanks.map(t => t.rating_face).filter(Boolean))].slice(0, 3).join('')}` : 0, thanks.length === 1 ? 'thank-you' : 'thank-yous', '/helpdesk/?who=mine&st=closed&y=thanks', 'Good reactions on tickets you closed this week.')}
+    </div>${last ? `<p class="ov-y-q">“${npEsc(String(last.rating_note).slice(0, 140))}” <span>${npEsc(String(last.customer_name || '').split(/\s+/)[0])}</span></p>` : ''}`;
+    el.hidden = false;
+  } catch {}
+}
+drawYours();
+npCheckins().then(npWrapStart);   // Pending tickets due a check-in, then the end-of-day wrap-up
+
+</script>
+</body>
+</html>
